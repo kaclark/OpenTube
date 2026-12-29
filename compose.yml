@@ -1,0 +1,17 @@
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    user: "${OPENTUBE_UID:-1000}:${OPENTUBE_GID:-1000}"
+    ports:
+      - "127.0.0.1:8881:8881"
+    environment:
+      PEERTUBE_URL: "${PEERTUBE_URL:?Set PEERTUBE_URL in .env or the environment}"
+      INVIDIOUS_URL: "${INVIDIOUS_URL:-}"
+    volumes:
+      - ./private:/srv/opentube/private:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

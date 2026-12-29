@@ -1,0 +1,122 @@
+# OpenTube
+
+A dark, responsive video timeline that combines a PeerTube catalog with optional Invidious videos. Search both sources, visit channels, read comments and play videos in place.
+
+[Desktop preview](docs/desktop.png) · [Mobile preview](docs/mobile.png)
+
+## Run with Docker Compose
+
+Before starting, [configure the video sources](#configure-video-sources). Set `PEERTUBE_URL` in `.env` or the environment. With Docker and Compose installed, run these commands in the project directory.
+
+```sh
+docker compose up -d --build --wait
+docker compose ps
+```
+
+Open [127.0.0.1:8881](http://127.0.0.1:8881). Compose publishes the port on the host loopback interface so a reverse proxy on the host can reach it. The server listens on all interfaces inside the container. Stop any native listener on the same port before starting Compose. Docker restarts the service after a crash or daemon restart unless you stop it.
+
+- Run `docker compose logs -f web` to see server output and `docker compose down` to stop the deployment.
+- After editing `.env`, run `docker compose up -d --wait` to apply the new settings. Compose passes the two public origins to the container.
+- After editing source files or importing snapshots, run `docker compose up -d --build --wait`. The build compiles C and WebAssembly and copies the public assets into the runtime image.
+- The optional feed credential lives in the host directory `private/`, mounted read-only. The container runs as UID and GID 1000 by default. When connecting a feed on a host with different IDs, set `OPENTUBE_UID` and `OPENTUBE_GID` in `.env` to the numeric values of `id -u` and `id -g`. The credential must belong to the server user and have mode 600.
+- For an existing installation with the credential at the project root, move `.invidious-feed.json` to `private/.invidious-feed.json` before switching. Keep `private/` and `.env` out of shared archives.
+
+## Run natively
+
+[Configure the video sources](#configure-video-sources) first. Use a C compiler, libcurl development headers and libraries, GNU Make 4.3 or newer, Emscripten with `emcc`, `curl` and `sha256sum`. On Ubuntu with those tools installed, run the following in the project directory.
+
+```sh
+make run
+```
+
+Open [127.0.0.1:8881](http://127.0.0.1:8881). Set a different listener with `make run ADDRESS=127.0.0.1:8080`. The server expects the working directory to contain `public/`. Press Ctrl+C to stop it.
+
+The initial build downloads pinned copies of [facil.io C STL](https://github.com/facil-io/cstl) and [cJSON](https://github.com/DaveGamble/cJSON) and checks their SHA-256 digests. On Linux with only the libcurl runtime installed, Make also fetches verified curl headers. Run `make` to rebuild and reload the page after changing client code. Restart the process for server changes. `make clean` keeps the dependency cache in `.deps/`.
+
+## Configure video sources
+
+Copy `.env.example` to `.env` in the project root if you don’t already have one. Replace the example domains below with the public origins of your instances.
+
+```dotenv
+PEERTUBE_URL=https://peertube.example.com
+INVIDIOUS_URL=https://video.example.com
+```
+
+Leave `INVIDIOUS_URL` blank for PeerTube only. Restart OpenTube and refresh your browser after editing `.env`. No rebuild is needed. You can also override the file for a single run with `PEERTUBE_URL=https://peertube.example.com make run`. The process environment takes priority over `.env`. OpenTube requires a PeerTube origin at startup. The `.env.example` file is only a template.
+
+Use an HTTP or HTTPS origin, optionally including a port or the `/api/v1` suffix. The server exposes both origins as JSON at `/config` so browsers can contact the instances directly. Anyone visiting the site can see those origins. Keep credentials out of these URLs and keep `.env` out of Git. The browser must be able to reach the instance and read its API across origins. For a site served over HTTPS, choose an HTTPS instance.
+
+**Settings → Invidious feed** lets you pick another Invidious instance for this browser, switch to PeerTube only or restore the server default. The selected instance receives requests for videos and searches. Changing the local setting leaves the server configuration unchanged.
+
+Latest and Following include videos from the Invidious popular list ordered by publication date. Trending uses the Invidious trending list. Explore includes popular videos sorted by views on the Most viewed tab. Most liked and Live now use PeerTube. The channel directory features the published collections alongside PeerTube channels when Invidious is enabled. You can open an Invidious channel directly from its posts. Matching titles with durations within two seconds are treated as mirrors in the mixed feed, with preference given to PeerTube. If one source fails, the other can still populate the feed.
+
+Each PeerTube instance has its own local library. Invidious bookmarks, likes, follows and watch history use YouTube identifiers within that library. Saved Invidious posts are hidden while the source is off and return when it is enabled.
+
+## Publish subscription videos from one Invidious account
+
+This is optional and public. Anyone who opens Latest or requests `/subscriptions` can see the selected videos and infer which channels the connected account follows. Use an account whose owner has agreed to that disclosure. Visitors’ own Following tabs remain local.
+
+1. Configure an HTTPS Invidious origin and start OpenTube.
+2. On the machine running OpenTube, run `python3 scripts/connect_feed.py` from a desktop session with `xdg-open`. Use `--port` if the server is on a different local port.
+3. Sign in directly on the configured Invidious instance. Approve only [GET:feed](https://docs.invidious.io/api/authenticated-endpoints/). The browser returns to a one-time loopback callback. The helper requests 30 days of access and saves a private, origin-bound credential in `private/.invidious-feed.json`. This file must stay outside `public/` and out of source control.
+4. Reload Latest after a few seconds. The server polls for up to 30 recent videos every five minutes. Only selected video metadata is published. The authenticated response, notifications, credentials and account information are excluded. Visitors using a different Invidious instance or PeerTube-only mode won't see these entries in their feed.
+
+To renew the connection, run the helper again. To stop publishing, run `python3 scripts/connect_feed.py --disconnect` and revoke the token in the Invidious token manager. Previously viewed videos may remain in visitors’ local histories and bookmarks.
+
+## Published channels
+
+The [channel directory](http://127.0.0.1:8881/#channels) includes the following public Invidious snapshots. Select **Follow** on any combination to see those uploads in Following. Each snapshot retains the source order, including Shorts and livestream entries. Playback availability depends on the upstream service.
+
+| Channel | Entries |
+| --- | ---: |
+| [ESOTERICA](http://127.0.0.1:8881/#channel/esoterica) | 532 |
+| [ReligionForBreakfast](http://127.0.0.1:8881/#channel/religion-for-breakfast) | 391 |
+| [Let's Talk Religion](http://127.0.0.1:8881/#channel/lets-talk-religion) | 471 |
+| [Centre Place Lectures](http://127.0.0.1:8881/#channel/centre-place-lectures) | 282 |
+
+Run these commands from the project directory to refresh the three complete uploads lists while the server is running.
+
+```sh
+python3 scripts/import_lectures.py --channel UCoydhtfFSk1fZXNRnkGnneQ --slug esoterica --expected 532
+python3 scripts/import_lectures.py --channel UCct9aR7HC79Cv2g-9oDOTLw --slug religion-for-breakfast --expected 391
+python3 scripts/import_lectures.py --channel UC9dRb4fbJQIbQ3KHJZF_z0g --slug lets-talk-religion --expected 471
+```
+
+To add another public channel, import its uploads with a new slug, add a matching row to `catalogs` in `src/app.c` and rebuild with `docker compose up -d --build --wait` or `make` for native builds. Use the channel ID prefixed with `iv:` as its follow key so ordinary posts link to the same channel.
+
+### Centre Place Lectures
+
+Open [Centre Place Lectures](http://127.0.0.1:8881/#channel/centre-place-lectures) from Channels with Invidious enabled. Follow it to include the collection in Following. The channel lists 282 distinct videos in the original [playlist order](https://www.youtube.com/playlist?list=PLEnqfPnCRxLKqM_A7vmYc9xZ2xZcg-itw). Playback uses the selected Invidious instance. OpenTube stores only public catalog metadata in `public/centre-place-lectures.json`.
+
+The catalog is a snapshot. To refresh it, run `python3 scripts/import_lectures.py` with OpenTube running. It reads the configured Invidious origin, combines overlapping API pages by position and keeps the first occurrence of each public video ID. It checks the count before replacing the snapshot. If the playlist changes, review the new count and use `--expected N` to accept it. Native servers see updates immediately. For Compose, rebuild as described above.
+
+## Sharing a post
+
+Select the share arrow under a video or choose **Share post** from its menu. **Copy post link** opens the individual post in OpenTube. The timestamp is also a link to that post.
+
+When using localhost, choose **Copy public PeerTube link** or **Copy public Invidious link** to send a link to someone on another device. Email and the device share sheet use the source URL automatically on localhost. When you visit OpenTube through a shared hostname, they use the OpenTube post URL instead. The share sheet appears only in browsers that support it.
+
+## How it works
+
+- `src/server.c` uses facil.io 0.8 to serve the app over HTTP, including the WebAssembly MIME type.
+- `src/app.c` compiles to WebAssembly. It constructs API requests, parses JSON, combines the two feeds, renders posts and manages the local library. `src/invidious.h` converts [Invidious API](https://docs.invidious.io/api/) responses into the common post format.
+- `src/browser.h` binds WebAssembly to browser events, fetch, storage, DOM updates and the clipboard. Emscripten generates the JavaScript loader and bridge during the build. The browser needs JavaScript and WebAssembly enabled.
+- The browser contacts the selected instances directly for public data. The server alone fetches the optional account feed. Invidious posts play through the instance’s embedded player. Compatible complete files play with native video controls. Adaptive streams, live video and unsupported formats use PeerTube’s own player, which runs its own JavaScript.
+- Follows, likes, bookmarks and the last 100 played videos live in this browser’s local storage. They do not modify a PeerTube account. Settings lets you pause or clear watch history. Comments are read-only.
+- The artwork in `public/maven.webp` is a generated illustration used for the blank Project Maven thumbnail. The override checks both the video UUID and preview filename. `public/night.svg` supplies the instance artwork and a fallback avatar. Inter is bundled locally under the SIL Open Font License.
+
+Press `/` for search, `H` for Home, `E` for Explore, `B` for Bookmarks and Escape to close a dialog.
+
+## Build and deployment
+
+Edit `src/index.html` for the page template. Run `make` to publish the generated `public/index.html` and matching versioned JavaScript, WebAssembly and CSS files. The build keeps older versions until `make clean` so a cached page can still fetch its matching files. Refresh HTML on deployment and exclude `/config` and `/subscriptions` from proxy caches.
+
+## Browser check
+
+With OpenTube running, Node.js and Playwright with Chromium installed, run `node tests/smoke.cjs`. For a global Playwright install use `NODE_PATH=$(npm root -g) node tests/smoke.cjs`. Set `OPENTUBE_URL` to test a different listener.
+
+The smoke test exercises the live catalog, browser-local actions, playback, search and mobile navigation in a temporary browser context. It needs a reachable instance with a playable video in the first listed channel.
+
+Run `python3 tests/config.py` after building the server to verify configuration handling. With the app running, `node tests/invidious.cjs` tests mixed feeds, duplicate removal, source selection and outages against simulated API responses.
+
+Run `node tests/startup.cjs` to verify that the page can recover from a failed WebAssembly download and reload with matching assets.

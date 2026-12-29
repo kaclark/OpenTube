@@ -1,0 +1,16 @@
+.deps/
+opentube
+public/app.js
+public/app.wasm
+
+.env
+.env.*
+!.env.example
+public/index.html
+public/index.html.tmp
+public/ot-*.js
+public/ot-*.wasm
+public/ot-*.css
+
+# Private Invidious authorization, never served by facil.io
+.invidious-feed*

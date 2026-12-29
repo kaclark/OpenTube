@@ -1,0 +1,137 @@
+#pragma once
+#include <emscripten.h>
+
+/* Browser primitives only. Data, routing, rendering and actions live in Wasm. */
+EM_JS(void, init_strings, (), {
+    Module.toWasm = text => {
+        const size = lengthBytesUTF8(text) + 1;
+        const p = Module._malloc(size);
+        stringToUTF8(text,p,size);
+        return p;
+    };
+})
+EM_JS(void, bind_browser, (), {
+    const send = (action, value = "") =>
+        Module.ccall('dispatch', null, ['string','string'], [action, value]);
+    const dialog = document.querySelector('dialog');
+    document.addEventListener('click', e => {
+        const button = e.target.closest('[data-action]');
+        if (button) send(button.dataset.action, button.dataset.value);
+        if (e.target === dialog) {
+            const r = dialog.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+        }
+        if (e.target.closest('dialog a')) dialog.close();
+    });
+    document.addEventListener('submit', e => {
+        e.preventDefault();
+        send(e.target.dataset.actionSubmit || 'submit', e.target.querySelector('input').value.trim());
+    });
+    document.addEventListener('keydown', e => {
+        if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey || dialog.open) return;
+        if (Module.ccall('shortcut', 'number', ['string'], [e.key])) e.preventDefault();
+    });
+    const route = () => {
+        try { send('route', decodeURIComponent(location.hash.slice(1))); }
+        catch (e) { if (e instanceof URIError) location.hash = 'latest'; else throw e; }
+    };
+    window.addEventListener('hashchange', route);
+    document.addEventListener('error', e => {
+        if (e.target.tagName === 'VIDEO') send('embed', e.target.dataset.value);
+    }, true);
+    route();
+})
+
+EM_JS(void, request, (const char *url, int type, int serial), {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let status = 0;
+    fetch(UTF8ToString(url), {signal:controller.signal,credentials:'omit'})
+        .then(r => { status = r.status; return r.ok ? r.text() : ""; })
+        .catch(() => "")
+        .then(text => {
+            clearTimeout(timeout);
+            const p = Module.toWasm(text);
+            Module._received(type, serial, p, status);
+            Module._free(p);
+        });
+})
+
+EM_JS(void, html, (const char *id, const char *s), {
+    const el = document.getElementById(UTF8ToString(id));
+    if (el) el.innerHTML = UTF8ToString(s);
+})
+EM_JS(void, append_html, (const char *id, const char *s), {
+    document.getElementById(UTF8ToString(id)).insertAdjacentHTML('beforeend', UTF8ToString(s));
+})
+EM_JS(void, highlight, (const char *scope, const char *hash), {
+    document.querySelectorAll(UTF8ToString(scope)).forEach(a => {
+        if (a.hash === '#' + UTF8ToString(hash)) a.setAttribute('aria-current','page');
+        else a.removeAttribute('aria-current');
+    });
+})
+EM_JS(void, go, (const char *path), {
+    const next = '#' + UTF8ToString(path);
+    if (location.hash === next) window.dispatchEvent(new Event('hashchange'));
+    else location.hash = next;
+})
+EM_JS(void, top_page, (const char *title, const char *query), {
+    window.scrollTo(0,0);
+    document.title = UTF8ToString(title) + ' / OpenTube';
+    document.getElementById('title').textContent = UTF8ToString(title);
+    document.getElementById('query').value = UTF8ToString(query);
+})
+EM_JS(void, modal, (const char *title), {
+    const d = document.querySelector('dialog');
+    if (!title) { d.close(); return; }
+    document.getElementById('dialog-title').textContent = UTF8ToString(title);
+    d.showModal();
+    d.scrollTop = 0;
+    const input = d.querySelector('input'); if (input) input.focus();
+})
+EM_JS(void, toast, (const char *s), {
+    const el = document.getElementById('toast');
+    el.textContent = UTF8ToString(s);
+    clearTimeout(Module.hide);
+    Module.hide = setTimeout(() => el.textContent = "", 2500);
+})
+EM_JS(char *, load_local, (const char *key), {
+    try {
+        const value = localStorage.getItem(UTF8ToString(key));
+        return value ? Module.toWasm(value) : 0;
+    }
+    catch (e) { return 0; }
+})
+EM_JS(int, save_local, (const char *key, const char *s), {
+    try { localStorage.setItem(UTF8ToString(key),UTF8ToString(s)); return 1; }
+    catch (e) { return 0; }
+})
+EM_JS(int, local_host, (), {
+    const host = location.hostname;
+    return host === 'localhost' || host.endsWith('.localhost') || host.startsWith('127.') ||
+           host === '[::1]' || host === '0.0.0.0';
+})
+EM_JS(int, has_share_sheet, (), {
+    return typeof navigator.share === 'function';
+})
+EM_JS(void, share_link, (const char *url, const char *title, const char *action), {
+    const link = new URL(UTF8ToString(url), location.origin + location.pathname).href;
+    const method = UTF8ToString(action);
+    if (method === 'email') {
+        const subject = encodeURIComponent(UTF8ToString(title)).replace(/%0[AD]/g, '%20');
+        location.href = 'mailto:?subject=' + subject + '&body=' + encodeURIComponent(link);
+        return;
+    }
+    const copy = () => {
+        const manual = () => prompt('Copy link', link);
+        if (!navigator.clipboard || !navigator.clipboard.writeText) return manual();
+        navigator.clipboard.writeText(link).then(() => Module._copied(), manual);
+    };
+    if (method !== 'native-share') return copy();
+    navigator.share({title: UTF8ToString(title), url: link}).catch(error => {
+        if (error.name !== 'AbortError') copy();
+    });
+})
+EM_JS(double, elapsed_ms, (const char *s), {
+    return Date.now() - Date.parse(UTF8ToString(s));
+})
