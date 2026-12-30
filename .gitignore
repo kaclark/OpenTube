@@ -16,3 +16,6 @@ public/ot-*.css
 .invidious-feed*
 
 __pycache__/
+
+# Local administrator credentials and atomic replacements
+.opentube-admin*

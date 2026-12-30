@@ -1,42 +1,30 @@
 #pragma once
 
-/* The browser sends credentials directly to the configured PeerTube instance.
- * Its short-lived access token stays in this tab, outside storage and Wasm. */
-EM_JS(void, init_imports, (const char *origin), {
-    const api = UTF8ToString(origin) + '/api/v1/';
-    let access = "", epoch = 0, timer;
-    const respond = (status, body, login) =>
-        Module.ccall('import_result', null, ['number', 'string', 'number'], [status,body,+login]);
-    const clearAccess = () => {
-        const token = access;
-        access = "";
-        if (token) fetch(api + 'users/revoke-token', {
-            method:'POST', credentials:'omit', cache:'no-store', redirect:'error', keepalive:true,
-            headers:{Authorization:'Bearer ' + token}
-        }).catch(() => {});
-    };
-    window.addEventListener('pagehide', event => {
-        if (!event.persisted) clearAccess();
+/* Only the browser handles the HttpOnly cookie. Credentials stay on OpenTube. */
+EM_JS(void, init_imports, (), {
+    let epoch = 0, timer;
+    const post = (path, body) => fetch(path, {
+        method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error',
+        headers:{'Content-Type':path === '/auth/login' ? 'application/json' : 'text/plain'},
+        body, signal:AbortSignal.timeout(10000)
     });
-    const command = async (operation, login = false) => {
+    const respond = (status, body, mode) =>
+        Module.ccall('import_result', null, ['number', 'string', 'number'], [status,body,mode]);
+    const command = async (operation, credentials) => {
         clearTimeout(timer);
-        if (operation === 'logout') {
-            epoch++;
-            clearAccess();
-            return;
-        }
         const current = ++epoch;
+        const mode = credentials ? 1 : operation === 'session' ? 2 : operation === 'logout' ? 3 : 0;
         try {
-            const response = await fetch('/imports', {
-                method:'POST', credentials:'omit', cache:'no-store', redirect:'error',
-                headers:{Authorization:'Bearer ' + access}, body:operation,
-                signal:AbortSignal.timeout(10000)
-            });
+            if (credentials) {
+                const login = await post('/auth/login', JSON.stringify(credentials));
+                if (current !== epoch) return;
+                if (!login.ok) return respond(login.status, "", mode);
+            }
+            const response = await post(operation === 'logout' ? '/auth/logout' : '/imports', operation);
             const data = await response.text();
-            if (current !== epoch) return;
-            respond(response.status, data, login);
+            if (current === epoch) respond(response.status, data, mode);
         } catch (_) {
-            if (current === epoch) respond(503, "", login);
+            if (current === epoch) respond(503, "", mode);
         }
     };
     Module.importCommand = command;
@@ -45,79 +33,84 @@ EM_JS(void, init_imports, (const char *origin), {
         timer = setTimeout(() => command('status'), 5000);
     };
     Module.signIn = async form => {
-        const current = ++epoch;
         const button = form.querySelector('button');
+        if (button.disabled) return;
         button.disabled = true;
+        const credentials = {username:form.elements.username.value.trim(), password:form.elements.password.value};
+        form.elements.password.value = "";
         try {
-            const clientResponse = await fetch(api + 'oauth-clients/local', {
-                credentials:'omit', cache:'no-store', redirect:'error', signal:AbortSignal.timeout(10000)
-            });
-            if (!clientResponse.ok || !form.isConnected) throw Error();
-            const client = await clientResponse.json();
-            const body = new URLSearchParams({
-                grant_type:'password', response_type:'code',
-                client_id:client.client_id, client_secret:client.client_secret,
-                username:form.elements.username.value.trim(), password:form.elements.password.value
-            });
-            form.elements.password.value = "";
-            const response = await fetch(api + 'users/token', {
-                credentials:'omit', cache:'no-store', redirect:'error', method:'POST', body, signal:AbortSignal.timeout(15000)
-            });
-            const token = await response.json();
-            if (current !== epoch || !form.isConnected) return;
-            if (!response.ok || !token.access_token) return respond(401, "", true);
-            access = token.access_token;
-            await command('session', true);
-        } catch (_) {
-            if (current === epoch) respond(503, "", true);
+            await command('session', credentials);
         } finally {
             button.disabled = false;
         }
     };
+    command('session');
 })
 EM_JS(void, import_command, (const char *value), { Module.importCommand(UTF8ToString(value)); })
 EM_JS(void, poll_import, (), { Module.pollImport(); })
 
 static void login_dialog(void) {
-    add("<p>Sign in with the PeerTube account that owns the upload channel. Your password goes directly to ");
-    escape(instance_host);
-    add(". Signing out or reloading this tab ends access.</p>"
-        "<form id=owner-login method=post><label>PeerTube username<input name=username autocomplete=username required></label>"
-        "<label>Password<input name=password type=password autocomplete=current-password required></label>"
+    add("<p>Sign in with your local OpenTube admin account to download and publish videos.</p>"
+        "<form id=owner-login method=post><label>Username<input name=username autocomplete=username maxlength=64 required></label>"
+        "<label>Password<input name=password type=password autocomplete=current-password maxlength=256 required></label>"
         "<small id=login-error role=alert></small><button class=pill>Sign in</button></form>");
-    show("Sign in to PeerTube");
+    show("Sign in to OpenTube");
 }
 
-static void change_owner(int active) {
+static void change_owner(const char *username) {
+    int active = username && *username;
     if (active == import_owner)
         return;
     import_owner = active;
-    html("profile-label", active ? "Owner<small>PeerTube</small>" : "Guest<small>Local profile</small>");
-    if (!active)
+    if (active) {
+        escape(username);
+        add("<small>Admin</small>");
+        flush("profile-label");
+    } else {
+        html("profile-label", "Guest<small>Local profile</small>");
         html("import-status", "");
+    }
     render(0);
 }
 
+enum { IMPORT_UPDATE, IMPORT_LOGIN, IMPORT_RESTORE, IMPORT_LOGOUT };
+
 EMSCRIPTEN_KEEPALIVE
-void import_result(int status, const char *text, int login) {
-    if (status == 401 || status == 403 || (login && status != 200)) {
-        import_command("logout");
-        change_owner(0);
-        if (login)
-            html("login-error", status == 401 ? "Sign-in failed. Check your username and password." :
-                status == 403 ? "Only the upload channel owner can import videos." : "Sign-in is unavailable. Try again later.");
-        else
+void import_result(int status, const char *text, int mode) {
+    if (mode == IMPORT_LOGOUT) {
+        if (status == 200) {
+            change_owner(NULL);
+            toast("Signed out of OpenTube");
+        } else {
+            toast("Could not confirm sign-out. Try again.");
+        }
+        return;
+    }
+    if (status == 401 || status == 403 || (mode != IMPORT_UPDATE && status != 200)) {
+        change_owner(NULL);
+        if (mode == IMPORT_LOGIN)
+            html("login-error", status == 401 ? "Check your username and password." :
+                status == 429 ? "Too many attempts. Try again in a minute." : "Sign-in is unavailable. Try again later.");
+        else if (mode == IMPORT_UPDATE)
             toast("Your session ended. Sign in again to import.");
         return;
     }
-    if (login) {
-        change_owner(1);
-        modal(NULL);
-        toast("Signed in to PeerTube");
-    }
-    if (!import_owner)
-        return;
     Json *result = cJSON_Parse(text);
+    if (mode == IMPORT_LOGIN || mode == IMPORT_RESTORE) {
+        change_owner(str(result, "username"));
+        if (mode == IMPORT_LOGIN) {
+            if (import_owner) {
+                modal(NULL);
+                toast("Signed in to OpenTube");
+            } else {
+                html("login-error", "Sign-in requires HTTPS and cookies.");
+            }
+        }
+    }
+    if (!import_owner) {
+        cJSON_Delete(result);
+        return;
+    }
     const char *state = str(result, "state");
     int busy = same(state, "checking") || same(state, "downloading") || same(state, "verifying") ||
                same(state, "converting") || same(state, "publishing");

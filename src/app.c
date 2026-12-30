@@ -1137,8 +1137,8 @@ static void source_dialog(void) {
 static void settings(void) {
     add("<p>Your follows, likes, bookmarks and watch history stay in this browser.</p>");
     if (import_enabled)
-        add(import_owner ? "<button class=action data-action=logout>" ICON("user") "Sign out of PeerTube</button>"
-                         : "<button class=action data-action=login>" ICON("user") "Sign in to PeerTube</button>");
+        add(import_owner ? "<button class=action data-action=logout>" ICON("user") "Sign out of OpenTube</button>"
+                         : "<button class=action data-action=login>" ICON("user") "Sign in to OpenTube</button>");
     if (!installed())
         add("<button class=action data-action=install>" ICON("install") "Install OpenTube</button>");
     add("<button class=action data-action=source>" ICON("play") "Invidious feed</button>"
@@ -1257,9 +1257,7 @@ void dispatch(const char *action, const char *value) {
         login_dialog();
     else if (same(action, "logout") && import_owner) {
         import_command("logout");
-        change_owner(0);
         modal(NULL);
-        toast("Signed out of OpenTube");
     } else if (same(action, "dismiss-import"))
         html("import-status", "");
     else if (same(action, "install")) {
@@ -1452,7 +1450,7 @@ static void start_app(Json *config) {
     }
     import_enabled = cJSON_IsTrue(get(config, "imports")) && !strncmp(instance, "https://", 8);
     if (import_enabled)
-        init_imports(instance);
+        init_imports();
     configure_iv();
     bind_browser();
     if (offline) {

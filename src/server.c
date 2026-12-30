@@ -55,7 +55,7 @@ static int read_origin(const char *name, char *origin, int optional) {
 
 static void on_http(fio_http_s *h) {
     fio_str_info_s path = fio_http_path(h);
-    if (exact(path, "/imports")) {
+    if (exact(path, "/imports") || exact(path, "/auth/login") || exact(path, "/auth/logout")) {
         serve_import(h);
         return;
     }

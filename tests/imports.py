@@ -1,4 +1,4 @@
-"""Local integration test. Use generated media and a fake PeerTube instance and uploader."""
+"""Local integration test. Use generated media and a temporary OpenTube admin and a fake uploader."""
 import http.client
 import http.server
 import json
@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import video_import
 import import_worker
+import admin
 
 ORIGIN = "https://app.example.com"
 VIDEO = "abc12345678"
@@ -27,17 +28,7 @@ class Local(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        if self.path == "/api/v1/users/me":
-            token = self.headers.get("Authorization")
-            if token not in ("Bearer owner", "Bearer guest", "Bearer wrong"):
-                self.send_error(401)
-                return
-            data = json.dumps({
-                "username": "guest" if token == "Bearer guest" else "owner",
-                "videoChannels": [{"name": "other" if token == "Bearer wrong" else "uploads"}],
-            }).encode()
-            kind = "application/json"
-        elif self.path == "/sample.mp4":
+        if self.path == "/sample.mp4":
             data = sample.read_bytes()
             kind = "video/mp4"
         else:
@@ -50,15 +41,28 @@ class Local(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def call(body, token="owner", origin=ORIGIN):
+cookie = ""
+credentials = json.dumps({"username": "owner", "password": "sample"})
+
+
+def call(body, origin=ORIGIN, path="/imports", extra=None):
+    global cookie
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
-    headers = {"Origin": origin}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    conn.request("POST", "/imports", body, headers)
+    headers = {"Origin": origin, "Cookie": cookie}
+    headers.update(extra or {})
+    conn.request("POST", path, body, headers)
     response = conn.getresponse()
     assert response.getheader("Cache-Control") == "no-store"
     result = response.status, json.load(response)
+    if path == "/auth/login" and response.status == 200:
+        assert result[1] == {}
+        value = response.getheader("Set-Cookie")
+        assert all(part in value for part in ["Path=/", "Secure", "HttpOnly", "SameSite=Strict", "Max-Age=43200"])
+        cookie = value.split(";")[0]
+        assert cookie.startswith("__Host-opentube=")
+        assert len(cookie.split("=")[1]) == 64
+    if path == "/auth/logout" and response.status == 200:
+        assert "Max-Age=0" in response.getheader("Set-Cookie")
     conn.close()
     return result
 
@@ -95,10 +99,12 @@ echo https://peer.example.com/w/abcdefghijk
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Local) as peer, \
             socketserver.ThreadingUnixStreamServer(str(root / "private/import.sock"), import_worker.Handler) as bridge:
         os.environ.update(PEERTUBE_URL="https://peer.example.com", OPENTUBE_ORIGIN=ORIGIN,
-                          INVIDIOUS_URL="", IMPORT_OWNER="owner", IMPORT_CHANNEL="uploads",
-                          IMPORT_PEERTUBE_PORT=str(peer.server_port), IMPORT_DIRECTORY=str(media),
-                          IMPORT_MOUNT=str(root))
-        bridge.worker = import_worker.Worker()
+                          INVIDIOUS_URL="", IMPORT_DIRECTORY=str(media), IMPORT_MOUNT=str(root))
+        account = root / "account"
+        admin.create("owner", "sample", account)
+        assert account.stat().st_mode & 0o777 == 0o600
+        assert "sample" not in account.read_text()
+        bridge.worker = import_worker.Worker(account)
         for server in [peer, bridge]:
             threading.Thread(target=server.serve_forever, daemon=True).start()
         with socket.socket() as sock:
@@ -122,10 +128,15 @@ echo https://peer.example.com/w/abcdefghijk
                             break
                     except ConnectionRefusedError:
                         time.sleep(.05)
-                assert call(VIDEO, None)[0] == 401
-                assert call(VIDEO, "invalid")[0] == 401
-                assert call(VIDEO, "guest")[0] == 403
-                assert call(VIDEO, "wrong")[0] == 403
+                assert call("session") == (200, {"state": "guest"})
+                assert call(VIDEO, extra={"Authorization": "Bearer owner"})[0] == 401
+                assert call(VIDEO, extra={"Cookie": "__Host-opentube=" + "a"*64})[0] == 401
+                assert call(credentials, "https://other.example.com", "/auth/login")[0] == 403
+                assert call("invalid", path="/auth/login")[0] == 400
+                assert call(credentials.replace("owner", "guest"), path="/auth/login")[0] == 401
+                assert call(credentials.replace("sample", "wrong"), path="/auth/login")[0] == 401
+                assert call(credentials, path="/auth/login")[0] == 200
+                assert call("session") == (200, {"username": "owner", "state": "idle"})
                 assert call(VIDEO, origin="https://another.example.com")[0] == 403
                 assert call("../badinput")[0] == 400
                 assert call("https://example.com/")[0] == 400
@@ -138,6 +149,14 @@ echo https://peer.example.com/w/abcdefghijk
                 assert call(VIDEO)[0] == 202
                 assert wait_finished()["state"] == "published"
                 assert (media / "calls").read_text() == "upload\n"
-                print("Import authorization, real yt-dlp, MP4 verification and duplicate protection passed.")
+                assert call("logout", path="/auth/logout")[0] == 200
+                assert call(VIDEO)[0] == 401  # Even with the previous cookie.
+                assert call(credentials, path="/auth/login")[0] == 200
+                with patch("admin.time.monotonic", return_value=time.monotonic() + admin.LIFETIME + 1):
+                    assert call(VIDEO)[0] == 401
+                for _ in range(5):
+                    assert call(credentials.replace("sample", "bad"), path="/auth/login")[0] == 401
+                assert call(credentials, path="/auth/login")[0] == 429
+                print("Local admin authorization, logout, expiry, throttling, real yt-dlp, MP4 verification and duplicate protection passed.")
             finally:
                 app.terminate()

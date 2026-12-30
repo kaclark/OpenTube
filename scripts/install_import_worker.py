@@ -16,7 +16,7 @@ paths.extend(["/usr/bin", "/bin"])
 unit = Path.home() / ".config/systemd/user/opentube-imports.service"
 unit.parent.mkdir(parents=True, exist_ok=True)
 unit.write_text(f"""[Unit]
-Description=OpenTube owner-only PeerTube imports
+Description=OpenTube admin video imports
 
 [Service]
 WorkingDirectory={root}
