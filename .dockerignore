@@ -9,6 +9,8 @@ src/*
 !public/
 public/*
 !public/style.css
+!public/sw.js
+!public/*.png
 # Keep older hashed bundles for browsers with cached HTML.
 !public/ot-*.js
 !public/ot-*.wasm

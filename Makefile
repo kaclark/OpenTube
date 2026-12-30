@@ -25,9 +25,11 @@ opentube: src/server.c src/instance.h src/subscriptions.h Makefile .deps/fio-stl
 
 # Publish the loader and its exact Wasm module together. Switch HTML last so
 # cached pages can keep using a previous build while the new one is deployed.
-public/index.html: src/index.html public/app.js public/app.wasm public/style.css Makefile
+SHELL_FILES = src/index.html public/app.js public/app.wasm public/style.css public/sw.js \
+              public/manifest.json $(wildcard public/*.svg public/*.png public/*.woff2 public/*.webp)
+public/index.html: $(SHELL_FILES) Makefile
 	@set -eu; \
-	build=$$(sha256sum public/app.js public/app.wasm public/style.css | sha256sum | cut -c1-16); \
+	build=$$(sha256sum $(SHELL_FILES) | sha256sum | cut -c1-16); \
 	grep -q 'app[.]wasm' public/app.js; \
 	cp public/app.wasm public/ot-$$build.wasm; \
 	sed "s/app[.]wasm/ot-$$build.wasm/g" public/app.js > public/ot-$$build.js; \

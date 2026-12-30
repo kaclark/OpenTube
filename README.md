@@ -4,6 +4,14 @@ A dark, responsive video timeline that combines a PeerTube catalog with optional
 
 [Desktop preview](docs/desktop.png) · [Mobile preview](docs/mobile.png)
 
+## Install OpenTube
+
+Open the site over HTTPS or on localhost. Choose **Settings → Install OpenTube** to open the browser's install prompt or see instructions. On iPhone or iPad, use **Share → Add to Home Screen** in Safari. Launch the installed app online once so it can save the interface and feed.
+
+You can reopen OpenTube offline, browse the bundled channel catalogs, and use your bookmarks, likes and history. Visited feed tabs keep up to 50 posts from the first page per tab, subject to browser storage limits. The app saves public post metadata, including public subscription posts, on this device. Changing sources prevents a different instance's snapshot from appearing. Up to 48 recent public thumbnails are cached when the image host permits it. Some previews may be missing offline.
+
+Playback, comments, search, live streams and fresh results need a connection. OpenTube checks for a connection while the offline banner is visible. Clearing site data removes the offline copies and the local library.
+
 ## Run with Docker Compose
 
 Before starting, [configure the video sources](#configure-video-sources). Set `PEERTUBE_URL` in `.env` or the environment. With Docker and Compose installed, run these commands in the project directory.
@@ -109,7 +117,7 @@ Press `/` for search, `H` for Home, `E` for Explore, `B` for Bookmarks and Escap
 
 ## Build and deployment
 
-Edit `src/index.html` for the page template. Run `make` to publish the generated `public/index.html` and matching versioned JavaScript, WebAssembly and CSS files. The build keeps older versions until `make clean` so a cached page can still fetch its matching files. Refresh HTML on deployment and exclude `/config` and `/subscriptions` from proxy caches.
+Edit `src/index.html` for the page template. Run `make` to publish the generated `public/index.html` and matching versioned JavaScript, WebAssembly and CSS files. The build keeps older versions until `make clean` so a cached page can still fetch its matching files. Serve OpenTube at the root of its origin. Refresh HTML on deployment and exclude `/sw.js`, `/config` and `/subscriptions` from proxy caches. The service worker installs a versioned shell and checks the matching JavaScript and WebAssembly before activating. Video streams and API responses bypass the service worker cache.
 
 ## Browser check
 
@@ -120,3 +128,5 @@ The smoke test exercises the live catalog, browser-local actions, playback, sear
 Run `python3 tests/config.py` after building the server to verify configuration handling. With the app running, `node tests/invidious.cjs` tests mixed feeds, duplicate removal, source selection and outages against simulated API responses.
 
 Run `node tests/startup.cjs` to verify that the page can recover from a failed WebAssembly download and reload with matching assets.
+
+Run `node tests/pwa.cjs` to check installability, an offline reload, bookmarks, offline channel browsing and recovery with the live instances. This test requires a populated Latest feed.

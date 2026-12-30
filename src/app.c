@@ -42,6 +42,7 @@ static enum Page page;
 static Json *items, *channels, *library;
 static int serial, comments_id, play_id, channel_total = -1, video_total = -1;
 static int pending, failed, playing, next_sources, peer_offset, iv_page;
+static int offline;
 static Json *peer_batch, *iv_batch;
 
 /* Each source has a stable follow key, a public slug and an independently loaded snapshot.
@@ -508,15 +509,18 @@ static void render(int start) {
         flush("entries");
     if (pending)
         add("<div class=status>Loading…</div>");
+    else if (offline && !shown && !in_library() && page != FOLLOWING)
+        add("<div class=status><h2>Unavailable offline</h2>Try a saved post or a saved channel."
+            "<br><a class=pill href='#bookmarks'>Bookmarks</a></div>");
     else if (failed) {
         const char *label = failed == IV ? "Invidious" : failed == PEER ? "PeerTube" :
                             !(failed & (IV | PEER)) ? "Channel catalog" : "Multiple sources";
         fmt("<div class=status>%s unavailable. <button class=retry data-action=retry>Try again</button></div>", label);
     } else if (!shown && !next_sources)
         empty_state();
-    if (!pending && next_sources)
+    if (!offline && !pending && next_sources)
         add("<div class=status><button class=pill data-action=morepage>Load more</button></div>");
-    else if (shown && !pending && !failed && page <= FOLLOWING)
+    else if (!offline && shown && !pending && !failed && page <= FOLLOWING)
         add("<div class=caught>" ICON("check") "You’re all caught up</div>");
     flush("tail");
 }
@@ -530,6 +534,63 @@ static int valid_uuid(const char *id) {
             return 0;
     }
     return 1;
+}
+
+/* Keep a bounded first page for each public timeline. Never persist searches,
+ * comments, player responses, or raw account data. Check both origins on read. */
+static void save_snapshot(void) {
+    if (offline || page > CHANNELS || page == FOLLOWING || page == LIVE || !items->child)
+        return;
+    char key[64];
+    snprintf(key, sizeof key, "opentube.offline.v1:%s", paths[page]);
+    Json *snapshot = cJSON_CreateObject();
+    cJSON_AddStringToObject(snapshot, "peer", instance);
+    cJSON_AddStringToObject(snapshot, "iv", iv_host ? iv_origin : "");
+    Json *rows = cJSON_AddArrayToObject(snapshot, "rows"), *row;
+    int count = 0;
+    cJSON_ArrayForEach(row, items) {
+        if (++count > 50)
+            break;
+        cJSON_AddItemReferenceToArray(rows, row);
+    }
+    char *text = cJSON_PrintUnformatted(snapshot);
+    if (text && strlen(text) <= 256 * 1024)
+        save_local(key, text);
+    free(text);
+    cJSON_Delete(snapshot);
+}
+
+static Json *read_snapshot(enum Page source) {
+    char key[64];
+    snprintf(key, sizeof key, "opentube.offline.v1:%s", paths[source]);
+    char *text = load_local(key);
+    if (!text)
+        return NULL;
+    Json *snapshot = cJSON_Parse(text), *rows = NULL;
+    free(text);
+    if (same(str(snapshot, "peer"), instance) && same(str(snapshot, "iv"), iv_host ? iv_origin : "") &&
+        cJSON_IsArray(get(snapshot, "rows")))
+        rows = cJSON_DetachItemFromObjectCaseSensitive(snapshot, "rows");
+    cJSON_Delete(snapshot);
+    return rows;
+}
+
+static Json *saved_post(void) {
+    Json *result = cJSON_CreateArray();
+    enum Page sources[] = {BOOKMARKS, HISTORY, LIKES, LATEST, TRENDING, EXPLORE, POPULAR};
+    for (size_t i = 0; i < sizeof sources / sizeof *sources && !result->child; i++) {
+        enum Page key = sources[i];
+        Json *rows = key >= BOOKMARKS ? list(key) : read_snapshot(key), *row;
+        cJSON_ArrayForEach(row, rows) {
+            if (same(str(row, "uuid"), term)) {
+                cJSON_AddItemToArray(result, cJSON_Duplicate(row, 1));
+                break;
+            }
+        }
+        if (key < BOOKMARKS)
+            cJSON_Delete(rows);
+    }
+    return result;
 }
 
 static void load_page(void) {
@@ -640,6 +701,29 @@ static void open_page(void) {
                 if (index_of(FOLLOWING, catalogs[i].channel) >= 0)
                     next_sources |= CATALOG << i;
         }
+        if (offline) {
+            next_sources &= ~(PEER | IV | SHARED);
+            if (page <= CHANNELS)
+                items = read_snapshot(page == FOLLOWING ? LATEST : page);
+            else if (page == POST)
+                items = saved_post();
+            if (!next_sources) {
+                render(0);
+                return;
+            }
+            // Followed channel catalogs have their own offline copy.
+            if (page == FOLLOWING && items) {
+                Json *row = items->child;
+                while (row) {
+                    Json *next = row->next;
+                    if (catalog_for(str(get(row, "channel"), "uuid")))
+                        cJSON_Delete(cJSON_DetachItemViaPointer(items, row));
+                    row = next;
+                }
+                peer_batch = items;
+                items = NULL;
+            }
+        }
         load_page();
     }
 }
@@ -728,6 +812,10 @@ static void playback(Json *details) {
 }
 
 static void video_request(Json *v, int i, int type) {
+    if (offline) {
+        toast(type == PLAY ? "Connect to the internet to play this video." : "Connect to read comments.");
+        return;
+    }
     char url[320], id[64], encoded[192];
     snprintf(id, sizeof id, "%.63s", str(v, "uuid"));
     encode(encoded, id);
@@ -867,6 +955,8 @@ static void finish_batch(void) {
         cJSON_Delete(catalog->batch);
         catalog->batch = NULL;
     }
+    if (!start)
+        save_snapshot();
     render(start);
 }
 
@@ -935,15 +1025,22 @@ void received(int type, int id, const char *body, int status) {
     if (!cJSON_IsArray(data))
         data = NULL;
     int total = num(response, "total");
-    if (type == CONFIG)
+    if (type == CONFIG) {
+        offline = !connected() || !response;
+        if (!response) {
+            char *stored = load_local("opentube.origins");
+            if (stored)
+                response = cJSON_Parse(stored);
+            free(stored);
+        }
         start_app(response);
-    else if (type == PLAY)
+    } else if (type == PLAY)
         playback(response);
     else if (type == COMMENTS || type == IV_COMMENTS)
         display_comments(type == IV_COMMENTS ? get(response, "comments") : data, type == IV_COMMENTS);
     else if (type == SUGGEST && data) {
         channel_total = total;
-        if (!(failed & PEER))
+        if (!offline && !(failed & PEER))
             html("online", "<span>Online</span>");
         cJSON_Delete(channels);
         channels = cJSON_DetachItemViaPointer(response, data);
@@ -1033,8 +1130,10 @@ static void source_dialog(void) {
 }
 
 static void settings(void) {
-    add("<p>You’re browsing as a guest. Your follows, likes, bookmarks and watch history stay in this browser.</p>"
-        "<button class=action data-action=source>" ICON("play") "Invidious feed</button>"
+    add("<p>You’re browsing as a guest. Your follows, likes, bookmarks and watch history stay in this browser.</p>");
+    if (!installed())
+        add("<button class=action data-action=install>" ICON("install") "Install OpenTube</button>");
+    add("<button class=action data-action=source>" ICON("play") "Invidious feed</button>"
         "<button class=action data-action=pause>" ICON("history"));
     add(cJSON_IsTrue(get(library, "paused")) ? "Resume watch history" : "Pause watch history");
     add("</button><button class=action data-action=clear>" ICON(
@@ -1129,9 +1228,34 @@ void dispatch(const char *action, const char *value) {
         route(value);
     else if (same(action, "close"))
         modal(NULL);
-    else if (same(action, "refresh")) {
+    else if (same(action, "install")) {
+        modal(NULL);
+        if (!offer_install()) {
+            add("<p>On iPhone or iPad, open this site in Safari, tap Share and choose Add to Home Screen.</p>"
+                "<p>On Android or desktop, open the browser menu and look for Install OpenTube, "
+                "Install app or Add to Home Screen.</p>"
+                "<p>Open the app online once to save recent posts for offline browsing.</p>");
+            show("Install OpenTube");
+        }
+    } else if (same(action, "offline")) {
+        offline = 1;
+        offline_notice(1);
+        html("online", "<span class=off>Offline</span>");
+        if (pending)
+            open_page();
+        else if (next_sources || page <= FOLLOWING)
+            html("tail", "");
+    } else if (same(action, "online") || same(action, "refresh")) {
+        offline = !connected();
+        offline_notice(offline);
+        if (offline) {
+            toast("You’re offline. Connect to refresh.");
+            return;
+        }
         api_request("video-channels?count=3", SUGGEST, 0);
-        open_page();
+        int keep_page = playing >= 0 || in_library() || (page == CHANNEL && items && items->child);
+        if (same(action, "refresh") || !keep_page)
+            open_page();
     } else if (same(action, "retry"))
         open_page();
     else if (same(action, "morepage"))
@@ -1254,10 +1378,22 @@ static void start_app(Json *config) {
     instance_host = parse_instance(instance, str(config, "peertube"));
     parse_instance(iv_default, str(config, "invidious"));
     if (!instance_host) {
+        if (offline) {
+            html("feed", "<div class=status><h2>Connect to open OpenTube</h2>"
+                         "Open the app online once to save posts for offline browsing.<br>"
+                         "<button class=pill onclick='location.reload()'>Reload</button></div>");
+            return;
+        }
         html("feed", "<div class=status>Unable to load the PeerTube configuration. "
                      "Check PEERTUBE_URL and restart OpenTube.</div>");
         return;
     }
+    if (!offline) {
+        char origins[2 * ORIGIN_SIZE + 64];
+        snprintf(origins, sizeof origins, "{\"peertube\":\"%s\",\"invidious\":\"%s\"}", instance, iv_default);
+        save_local("opentube.origins", origins);
+    }
+    offline_notice(offline);
     fmt("<a href='%s'" EXTERNAL ">%s " ICON("external") "</a>", instance, instance_host);
     flush("instance-link");
     snprintf(storage_key, sizeof storage_key, "opentube.v1:%s", instance);
@@ -1282,6 +1418,10 @@ static void start_app(Json *config) {
     }
     configure_iv();
     bind_browser();
+    if (offline) {
+        html("online", "<span class=off>Offline</span>");
+        return;
+    }
     api_request("video-channels?count=3", SUGGEST, 0);
     if (page != LATEST)
         api_request("videos?count=1&nsfw=false", COUNT, 0);
@@ -1289,6 +1429,9 @@ static void start_app(Json *config) {
 
 int main(void) {
     init_strings();
-    request("config", CONFIG, 0);
+    if (connected())
+        request("config", CONFIG, 0);
+    else
+        received(CONFIG, 0, "", 0);
     return 0;
 }

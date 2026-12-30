@@ -36,15 +36,62 @@ EM_JS(void, bind_browser, (), {
         catch (e) { if (e instanceof URIError) location.hash = 'latest'; else throw e; }
     };
     window.addEventListener('hashchange', route);
+    // Browsers can miss an online event if the page was reopened offline.
+    const banner = document.getElementById('offline');
+    let checking = false;
+    const reconnect = async () => {
+        if (banner.hidden || checking || !navigator.onLine || document.hidden) return;
+        checking = true;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        try {
+            const r = await fetch('config', {credentials:'omit', cache:'no-store', signal:controller.signal});
+            if (r.ok && (await r.json()).peertube && navigator.onLine && !banner.hidden) send('online');
+        } catch (_) {
+            // Keep the saved feed until the instance is reachable.
+        } finally {
+            clearTimeout(timer);
+            checking = false;
+        }
+    };
+    window.addEventListener('online', reconnect);
+    document.addEventListener('visibilitychange', reconnect);
+    setInterval(reconnect, 8000);
+    window.addEventListener('offline', () => send('offline'));
+    // On the first visit the visible posters may have loaded before activation.
+    if (navigator.serviceWorker && !navigator.serviceWorker.controller) {
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+            for (const img of Array.from(document.querySelectorAll('.media img')).slice(0, 8)) {
+                if (img.currentSrc && new URL(img.currentSrc).origin !== location.origin)
+                    fetch(img.currentSrc, {credentials:'omit'}).catch(() => {});
+            }
+        }, {once:true});
+    }
     document.addEventListener('error', e => {
+        if (e.target.tagName === 'IMG' && e.target.closest('.media') && !e.target.src.endsWith('/night.svg'))
+            e.target.src = 'night.svg';
         if (e.target.tagName === 'VIDEO') send('embed', e.target.dataset.value);
     }, true);
     route();
 })
 
+EM_JS(int, connected, (), { return navigator.onLine; })
+EM_JS(void, offline_notice, (int active), {
+    document.getElementById('offline').hidden = !active;
+})
+EM_JS(int, installed, (), {
+    return window.matchMedia('(display-mode: standalone)').matches || !!navigator.standalone;
+})
+EM_JS(int, offer_install, (), {
+    if (!window.installPrompt) return 0;
+    const event = window.installPrompt;
+    window.installPrompt = null;
+    event.prompt().catch(() => {});
+    return 1;
+})
 EM_JS(void, request, (const char *url, int type, int serial), {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    const timeout = setTimeout(() => controller.abort(), UTF8ToString(url) === 'config' ? 5000 : 15000);
     let status = 0;
     fetch(UTF8ToString(url), {signal:controller.signal,credentials:'omit'})
         .then(r => { status = r.status; return r.ok ? r.text() : ""; })

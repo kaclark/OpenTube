@@ -938,3 +938,11 @@ dialog p,
     contain-intrinsic-block-size: auto 355px;
   }
 }
+#offline {
+  background: #102639;
+  border-top: 1px solid #203b50;
+  color: #a8dafe;
+  font-size: 13px;
+  text-align: center;
+  padding: 7px 12px;
+}

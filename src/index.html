@@ -5,10 +5,22 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#060809">
   <title>OpenTube</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="OpenTube">
   <link rel="icon" href="logo.svg">
   <link rel="preload" href="inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="ot-@BUILD@.css">
   <script>
+    if ("serviceWorker" in navigator && isSecureContext) {
+      navigator.serviceWorker.register("/sw.js?v=@BUILD@", {updateViaCache: "none"})
+        .catch(error => console.warn("Offline installation failed", error));
+    }
+    window.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      window.installPrompt = event;
+    });
+    window.addEventListener("appinstalled", () => { window.installPrompt = null; });
     // A broken download can prevent the Wasm client from rendering its own error.
     function startupFailed() {
       const status = document.getElementById('startup');
@@ -23,6 +35,7 @@
 </head>
 <body>
 <svg aria-hidden="true" style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="install" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
   <symbol id="mail" viewBox="0 0 24 24"><rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></symbol>
   <symbol id="home" viewBox="0 0 24 24"><path d="M3 10.2 12 2.7l9 7.5v9.1a1.7 1.7 0 0 1-1.7 1.7H15v-6a3 3 0 0 0-6 0v6H4.7A1.7 1.7 0 0 1 3 19.3Z"/></symbol>
   <symbol id="compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m16.5 7.5-3 6-6 3 3-6Z"/></symbol>
@@ -78,6 +91,7 @@
         <a href="#trending">Trending</a>
         <a href="#following">Following</a>
       </div>
+      <div id="offline" role="status" hidden>Offline · Video playback needs a connection</div>
     </header>
     <div id="feed" aria-live="polite">
       <div id="startup" class="status">Loading videos…</div>

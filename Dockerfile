@@ -6,7 +6,7 @@ WORKDIR /build
 COPY Makefile ./
 RUN make .deps/fio-stl.h .deps/cJSON.c .deps/cJSON.h
 COPY src/ src/
-COPY public/style.css public/
+COPY public/style.css public/sw.js public/manifest.json public/*.svg public/*.woff2 public/*.png public/*.webp public/
 RUN make -j2 && rm public/app.js public/app.wasm
 COPY public/ public/
 

@@ -1,0 +1,23 @@
+{
+  "id": "/",
+  "name": "OpenTube",
+  "short_name": "OpenTube",
+  "description": "Browse video feeds, follow channels and save posts on this device.",
+  "lang": "en",
+  "start_url": "/#latest",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#050708",
+  "theme_color": "#060809",
+  "categories": ["entertainment", "education"],
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "Following", "url": "/#following"},
+    {"name": "Channels", "url": "/#channels"},
+    {"name": "Bookmarks", "url": "/#bookmarks"}
+  ]
+}
