@@ -946,3 +946,37 @@ dialog p,
   text-align: center;
   padding: 7px 12px;
 }
+#owner-login {
+  display: grid;
+  height: auto;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+#owner-login input {
+  display: block;
+  padding: 12px;
+  margin-top: 5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+#owner-login input:focus { border-color: var(--blue); }
+#login-error { color: #ff958c; }
+#login-error:empty, #import-status:empty { display: none; }
+#import-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: #102639;
+  color: #e3f4ff;
+  font-size: 14px;
+  flex-wrap: wrap;
+}
+#import-status button { margin-left: auto; }
+#import-status svg { width: 16px; height: 16px; vertical-align: middle; }
+.actions:has([data-action=import]) .save,
+.actions .save + [data-action=import] {
+  margin-left: 0;
+}

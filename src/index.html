@@ -72,9 +72,9 @@
       <hr>
       <button data-action="settings" aria-label="Settings"><svg><use href="#gear"/></svg><span>Settings</span></button>
     </nav>
-    <button class="guest" data-action="settings" aria-label="Guest settings">
+    <button class="guest" data-action="settings" aria-label="Profile settings">
       <span class="profile"><svg><use href="#user"/></svg></span>
-      <span>Guest<small>Local profile</small></span><svg><use href="#more"/></svg>
+      <span id="profile-label">Guest<small>Local profile</small></span><svg><use href="#more"/></svg>
     </button>
   </aside>
   <main>
@@ -91,6 +91,7 @@
         <a href="#trending">Trending</a>
         <a href="#following">Following</a>
       </div>
+      <div id="import-status" role="status"></div>
       <div id="offline" role="status" hidden>Offline · Video playback needs a connection</div>
     </header>
     <div id="feed" aria-live="polite">

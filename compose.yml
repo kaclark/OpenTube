@@ -8,6 +8,7 @@ services:
     environment:
       PEERTUBE_URL: "${PEERTUBE_URL:?Set PEERTUBE_URL in .env or the environment}"
       INVIDIOUS_URL: "${INVIDIOUS_URL:-}"
+      OPENTUBE_ORIGIN: "${OPENTUBE_ORIGIN:-}"
     volumes:
       - ./private:/srv/opentube/private:ro
     read_only: true

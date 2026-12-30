@@ -52,7 +52,7 @@ INVIDIOUS_URL=https://video.example.com
 
 Leave `INVIDIOUS_URL` blank for PeerTube only. Restart OpenTube and refresh your browser after editing `.env`. No rebuild is needed. You can also override the file for a single run with `PEERTUBE_URL=https://peertube.example.com make run`. The process environment takes priority over `.env`. OpenTube requires a PeerTube origin at startup. The `.env.example` file is only a template.
 
-Use an HTTP or HTTPS origin, optionally including a port or the `/api/v1` suffix. The server exposes both origins as JSON at `/config` so browsers can contact the instances directly. Anyone visiting the site can see those origins. Keep credentials out of these URLs and keep `.env` out of Git. The browser must be able to reach the instance and read its API across origins. For a site served over HTTPS, choose an HTTPS instance.
+Use an HTTP or HTTPS origin, optionally including a port or the `/api/v1` suffix. The server exposes both origins and an optional import feature flag at `/config` so browsers can contact the instances directly. Anyone visiting the site can see those origins. Keep credentials out of these URLs and keep `.env` out of Git. The browser must be able to reach the instance and read its API across origins. For a site served over HTTPS, choose an HTTPS instance.
 
 **Settings → Invidious feed** lets you pick another Invidious instance for this browser, switch to PeerTube only or restore the server default. The selected instance receives requests for videos and searches. Changing the local setting leaves the server configuration unchanged.
 
@@ -70,6 +70,26 @@ This is optional and public. Anyone who opens Latest or requests `/subscriptions
 4. Reload Latest after a few seconds. The server polls for up to 30 recent videos every five minutes. Only selected video metadata is published. The authenticated response, notifications, credentials and account information are excluded. Visitors using a different Invidious instance or PeerTube-only mode won't see these entries in their feed.
 
 To renew the connection, run the helper again. To stop publishing, run `python3 scripts/connect_feed.py --disconnect` and revoke the token in the Invidious token manager. Previously viewed videos may remain in visitors’ local histories and bookmarks.
+
+## Owner-only MP4 imports
+
+This optional feature is disabled until configured. The site’s public subscription connection never grants import access. Use **Settings → Sign in to PeerTube** on the configured HTTPS OpenTube origin. Sign in with the account that owns the upload channel. The browser sends the password directly to PeerTube using its [OAuth client flow](https://docs.joinpeertube.org/api/rest-getting-started). The access token stays in memory for the current tab and accompanies import requests. The worker checks the token with the local PeerTube API and verifies the username and first channel for every request. Reloading or signing out clears tab access. A running import continues if you close the page.
+
+A download arrow appears beside the bookmark on Invidious posts for the owner. Select it and choose **Download and publish** to save the MP4 and publish a public PeerTube copy. Only publish material you have permission to share. The status banner shows progress and links to the upload. PeerTube may still be transcoding it. Refresh Latest after processing.
+
+### Configure the host worker
+
+The web container has no media directory, Docker socket or PeerTube administrator password. The worker runs as the local user with access to the mounted drive. It receives only a video ID or status request and a bearer token over the private Unix socket in `private/`. Keep that directory accessible only to the operator and match the container UID to the host user.
+
+1. Install a current yt-dlp with the MP4 preset, Node.js, FFmpeg with libx264 and ffprobe, curl and jq on the Linux host. Use a local PeerTube installation with its API bound to loopback. The runtime account needs a directory on a separately mounted media drive.
+2. Provide an executable `upload-video` in that directory. It must support `./upload-video public /absolute/path/to/video.mp4 "Video title"`, upload non-interactively to the configured owner’s first channel, and print only the resulting HTTPS watch URL ending in `/w/<id>`. Keep any credentials used by this helper outside the project. Each invocation creates a new PeerTube upload.
+3. Set the optional import variables shown in `.env.example` in the host’s private `.env`. Use bare origins for `OPENTUBE_ORIGIN` and `PEERTUBE_URL`, the actual mount point for `IMPORT_MOUNT`, the destination for `IMPORT_DIRECTORY`, and the listening port on 127.0.0.1 for `IMPORT_PEERTUBE_PORT`. Set `IMPORT_OWNER` to the PeerTube username and `IMPORT_CHANNEL` to the first channel’s handle without @.
+4. Run `python3 scripts/install_import_worker.py` on the host. It installs and starts a systemd user service. Run `docker compose up -d --build --wait` to deploy the web app. The reverse proxy must forward the Origin and Authorization headers to `/imports` and must never cache it. No worker port needs to be exposed.
+5. Check `systemctl --user status opentube-imports`. The worker needs the user service manager to be running. Restart it after changing the worker’s settings. To disable imports, clear `OPENTUBE_ORIGIN`, recreate the web container and stop the worker with `systemctl --user disable --now opentube-imports`.
+
+Imports run one at a time. The worker requests up to 1080p, prefers H.264 video and AAC audio, and uses FFmpeg to convert when needed. It checks the finished file with ffprobe before placing `<video-id>.mp4` in the destination. The worker requires 16 GiB free and limits the finished MP4 to 4 GiB. It leaves the original in place after uploading. The folder is not monitored. The upload command itself starts PeerTube processing.
+
+Receipts in `.opentube-imports/` on the media drive prevent duplicate uploads. An empty receipt marks an uncertain upload. Check PeerTube before retrying manually with the saved MP4. The worker also skips existing matching MP4 filenames, including older title-and-ID filenames.
 
 ## Published channels
 
@@ -130,3 +150,5 @@ Run `python3 tests/config.py` after building the server to verify configuration 
 Run `node tests/startup.cjs` to verify that the page can recover from a failed WebAssembly download and reload with matching assets.
 
 Run `node tests/pwa.cjs` to check installability, an offline reload, bookmarks, offline channel browsing and recovery with the live instances. This test requires a populated Latest feed.
+
+Run `python3 tests/imports.py` with the native server built to test the download and publication workflow using generated media, a local test API and a stand-in uploader. Run `node tests/import-ui.cjs` with OpenTube running for simulated sign-in and owner controls. Neither test publishes to a live instance.

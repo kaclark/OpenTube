@@ -42,7 +42,7 @@ static enum Page page;
 static Json *items, *channels, *library;
 static int serial, comments_id, play_id, channel_total = -1, video_total = -1;
 static int pending, failed, playing, next_sources, peer_offset, iv_page;
-static int offline;
+static int offline, import_enabled, import_owner;
 static Json *peer_batch, *iv_batch;
 
 /* Each source has a stable follow key, a public slug and an independently loaded snapshot.
@@ -350,6 +350,9 @@ static void actions(Json *video, int i) {
     fmt("<button data-action=save data-value=%d class='save%s' aria-pressed='%s' "
         "aria-label='Bookmark' title='Bookmark'>" ICON("bookmark") "</button>",
         i, saved ? " selected" : "", saved ? "true" : "false");
+    if (import_owner && is_iv(video))
+        fmt("<button data-action=import data-value=%d aria-label='Download and publish on PeerTube' "
+            "title='Download and publish on PeerTube'>" ICON("install") "</button>", i);
     fmt("<button data-action=share data-value=%d aria-label='Share' title='Share'>" ICON(
             "share") "</button>",
         i);
@@ -1129,8 +1132,13 @@ static void source_dialog(void) {
     show("Invidious feed");
 }
 
+#include "import_ui.h"
+
 static void settings(void) {
-    add("<p>You’re browsing as a guest. Your follows, likes, bookmarks and watch history stay in this browser.</p>");
+    add("<p>Your follows, likes, bookmarks and watch history stay in this browser.</p>");
+    if (import_enabled)
+        add(import_owner ? "<button class=action data-action=logout>" ICON("user") "Sign out of PeerTube</button>"
+                         : "<button class=action data-action=login>" ICON("user") "Sign in to PeerTube</button>");
     if (!installed())
         add("<button class=action data-action=install>" ICON("install") "Install OpenTube</button>");
     add("<button class=action data-action=source>" ICON("play") "Invidious feed</button>"
@@ -1174,7 +1182,24 @@ static void video_action(const char *action, int index) {
     Json *v = cJSON_GetArrayItem(items, index);
     if (!v || page == CHANNELS)
         return;
-    if (same(action, "play"))
+    if ((same(action, "import") || same(action, "publish")) && import_owner && is_iv(v)) {
+        if (offline) {
+            toast("Connect to import videos.");
+            return;
+        }
+        if (same(action, "publish")) {
+            modal(NULL);
+            html("import-status", "Starting import…");
+            import_command(str(v, "uuid") + 3);
+            return;
+        }
+        add("<strong>");
+        escape(str(v, "name"));
+        add("</strong><p>Save an MP4 on the server and publish a public copy on the PeerTube upload channel. "
+            "Only publish videos you have permission to share.</p>");
+        fmt("<button class=pill data-action=publish data-value=%d>Download and publish</button>", index);
+        show("Publish on PeerTube?");
+    } else if (same(action, "play"))
         video_request(v, index, PLAY);
     else if (same(action, "embed") && index == playing)
         playback(NULL);
@@ -1228,6 +1253,15 @@ void dispatch(const char *action, const char *value) {
         route(value);
     else if (same(action, "close"))
         modal(NULL);
+    else if (same(action, "login") && import_enabled)
+        login_dialog();
+    else if (same(action, "logout") && import_owner) {
+        import_command("logout");
+        change_owner(0);
+        modal(NULL);
+        toast("Signed out of OpenTube");
+    } else if (same(action, "dismiss-import"))
+        html("import-status", "");
     else if (same(action, "install")) {
         modal(NULL);
         if (!offer_install()) {
@@ -1416,6 +1450,9 @@ static void start_app(Json *config) {
         cJSON_AddStringToObject(catalog->channel, "name", catalog->slug);
         cJSON_AddStringToObject(catalog->channel, "displayName", catalog->name);
     }
+    import_enabled = cJSON_IsTrue(get(config, "imports")) && !strncmp(instance, "https://", 8);
+    if (import_enabled)
+        init_imports(instance);
     configure_iv();
     bind_browser();
     if (offline) {

@@ -93,13 +93,13 @@ static char *project_videos(cJSON *response) {
 
 struct response_buffer {
     char *body;
-    size_t len;
+    size_t len, capacity;
 };
 
 static size_t collect_response(char *data, size_t size, size_t count, void *arg) {
     struct response_buffer *buf = arg;
     size_t n = size * count;
-    if (n > FEED_LIMIT - buf->len)
+    if (n > buf->capacity - buf->len)
         return 0;
     memcpy(buf->body + buf->len, data, n);
     buf->len += n;
@@ -110,7 +110,7 @@ static size_t collect_response(char *data, size_t size, size_t count, void *arg)
 static char *fetch_subscriptions(char *header) {
     char url[ORIGIN_SIZE + 80];
     snprintf(url, sizeof url, "%s/api/v1/auth/feed?max_results=30&page=1", feed_origin);
-    struct response_buffer buf = {.body = malloc(FEED_LIMIT)};
+    struct response_buffer buf = {.body = malloc(FEED_LIMIT), .capacity = FEED_LIMIT};
     CURL *curl = curl_easy_init();
     struct curl_slist *headers = curl_slist_append(NULL, header);
     char *out = NULL;
@@ -166,8 +166,7 @@ static void *refresh_subscriptions(void *unused) {
 
 static void start_subscriptions(void) {
     pthread_t worker;
-    if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK ||
-        pthread_create(&worker, NULL, refresh_subscriptions, NULL) != 0) {
+    if (pthread_create(&worker, NULL, refresh_subscriptions, NULL) != 0) {
         fprintf(stderr, "Could not start subscription refresh.\n");
         return;
     }

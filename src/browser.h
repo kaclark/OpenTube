@@ -25,6 +25,7 @@ EM_JS(void, bind_browser, (), {
     });
     document.addEventListener('submit', e => {
         e.preventDefault();
+        if (e.target.id === 'owner-login') return Module.signIn(e.target);
         send(e.target.dataset.actionSubmit || 'submit', e.target.querySelector('input').value.trim());
     });
     document.addEventListener('keydown', e => {

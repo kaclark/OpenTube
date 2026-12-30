@@ -20,7 +20,7 @@ all: opentube public/index.html
 run: all
 	./opentube $(ADDRESS)
 
-opentube: src/server.c src/instance.h src/subscriptions.h Makefile .deps/fio-stl.h .deps/cJSON.c .deps/cJSON.h $(CURL_HEADER)
+opentube: src/server.c src/instance.h src/subscriptions.h src/imports.h Makefile .deps/fio-stl.h .deps/cJSON.c .deps/cJSON.h $(CURL_HEADER)
 	$(CC) $(CFLAGS) -DNDEBUG $(CURL_CFLAGS) -I.deps $< .deps/cJSON.c -o $@ -pthread -lm $(CURL_LIBS)
 
 # Publish the loader and its exact Wasm module together. Switch HTML last so
@@ -37,7 +37,7 @@ public/index.html: $(SHELL_FILES) Makefile
 	sed "s/@BUILD@/$$build/g" src/index.html > $@.tmp; \
 	mv $@.tmp $@
 
-public/app.js public/app.wasm &: Makefile src/app.c src/browser.h src/instance.h src/invidious.h .deps/cJSON.c .deps/cJSON.h
+public/app.js public/app.wasm &: Makefile src/app.c src/browser.h src/import_ui.h src/instance.h src/invidious.h .deps/cJSON.c .deps/cJSON.h
 	$(EMCC) -std=c11 -Wall -Wextra -Oz -I.deps src/app.c .deps/cJSON.c \
 		-sENVIRONMENT=web -sALLOW_MEMORY_GROWTH -sFILESYSTEM=0 -sEXPORTED_FUNCTIONS=_main,_free,_malloc \
 		-sEXPORTED_RUNTIME_METHODS=ccall,lengthBytesUTF8,stringToUTF8 -o public/app.js
