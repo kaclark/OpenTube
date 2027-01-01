@@ -87,6 +87,20 @@ async function check(p) {
       iv + "/embed/" + video.videoId,
     ),
   );
+  const frame = p.locator(".media iframe");
+  const theatre = p.getByRole("button", {name: "Theatre mode", exact: true});
+  const exit = p.getByRole("button", {name: "Exit theatre mode"});
+  const checkWindow = async () => {
+    assert.deepEqual(await frame.boundingBox(), {x: 0, y: 0, ...p.viewportSize()});
+    assert.equal(await p.evaluate(() => document.fullscreenElement), null);
+  };
+  const inline = await frame.boundingBox();
+  const original = await frame.elementHandle();
+  await theatre.click();
+  await checkWindow();
+  await p.keyboard.press("Escape");
+  assert.deepEqual(await frame.boundingBox(), inline);
+  assert(await original.evaluate(el => el.isConnected));
   await click("nav [href='#bookmarks']");
   await p.locator(".save.selected").waitFor();
   await click(".source-info");
@@ -133,6 +147,17 @@ async function check(p) {
   await lectures.nth(281).waitFor({state: "attached"});
   assert.deepEqual(await lectures.evaluateAll(nodes => nodes.map(a => a.hash)), links);
   await click(".channel-row [data-action=follow]");
+  // Catalog posts use content-visibility, which can clip fixed descendants.
+  await p.locator("article .media button").nth(4).click();
+  await theatre.click();
+  await checkWindow();
+  const desktop = p.viewportSize();
+  await p.setViewportSize({width: 375, height: 730});
+  await checkWindow();
+  await exit.click();
+  const restored = await frame.boundingBox();
+  assert(restored.y >= 0 && restored.y + restored.height <= 730);
+  await p.setViewportSize(desktop);
   await click("article [data-action=share]");
   assert.equal(await p.locator("dialog a").getAttribute("href"),
     iv + "/watch?v=" + catalog.videos[0].videoId);

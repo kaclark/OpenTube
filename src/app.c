@@ -775,13 +775,11 @@ static void playback(Json *details) {
     Json *v = cJSON_GetArrayItem(items, playing);
     if (!v)
         return;
-    char target[32];
-    snprintf(target, sizeof target, "media%d", playing);
     if (is_iv(v)) {
         fmt("<iframe title='Invidious video' allow='autoplay; fullscreen; picture-in-picture' "
             "allowfullscreen src='%s/embed/%s?autoplay=1&amp;local=true'></iframe>",
             iv_origin, str(v, "uuid") + 3);
-        flush(target);
+        flush("stream");
         return;
     }
     /* Use native controls for complete files. Split audio/video and live
@@ -811,7 +809,7 @@ static void playback(Json *details) {
         add(encoded);
         add("?autoplay=1&amp;p2p=0'></iframe>");
     }
-    flush(target);
+    flush("stream");
 }
 
 static void video_request(Json *v, int i, int type) {
@@ -847,7 +845,11 @@ static void video_request(Json *v, int i, int type) {
     if (!cJSON_IsTrue(get(library, "paused")))
         toggle(HISTORY, v);
     snprintf(target, sizeof target, "media%d", i);
-    html(target, "<div class=status>Loading video…</div>");
+    /* Keep the theatre control and layout intact if native playback falls back to an embed. */
+    html(target, "<div class=player><div id=stream><div class=status>Loading video…</div></div>"
+                 "<button class=theatre-toggle data-action=theatre aria-keyshortcuts=T title='Theatre mode (T)'>"
+                 "<span>" ICON("theatre") "Theatre mode</span>"
+                 "<span>" ICON("close") "Exit theatre mode</span></button></div>");
     play_id++;
     if (is_iv(v))
         playback(NULL);
@@ -1251,6 +1253,8 @@ void dispatch(const char *action, const char *value) {
     int index = isdigit((unsigned char)*value) && strlen(value) <= 10 ? atoi(value) : 0;
     if (same(action, "route"))
         route(value);
+    else if (same(action, "theatre"))
+        toggle_theatre();
     else if (same(action, "close"))
         modal(NULL);
     else if (same(action, "login") && import_enabled)
@@ -1347,7 +1351,8 @@ void dispatch(const char *action, const char *value) {
         show("About OpenTube");
     } else if (same(action, "shortcuts")) {
         add("<p>/ &nbsp; Search</p><p>H &nbsp; Home</p><p>E &nbsp; Explore</p>"
-            "<p>B &nbsp; Bookmarks</p><p>Esc &nbsp; Close dialog</p>");
+            "<p>B &nbsp; Bookmarks</p><p>T &nbsp; Toggle theatre mode</p>"
+            "<p>Esc &nbsp; Exit theatre mode or close dialog</p>");
         show("Keyboard shortcuts");
     } else if (same(action, "follow")) {
         Json *channel = find_channel(index, value);
@@ -1366,6 +1371,10 @@ void dispatch(const char *action, const char *value) {
 
 EMSCRIPTEN_KEEPALIVE
 int shortcut(const char *key) {
+    if (same(key, "t") || (same(key, "Escape") && in_theatre()))
+        return toggle_theatre();
+    if (in_theatre())
+        return 0;
     if (same(key, "/"))
         dispatch("search", "");
     else if (same(key, "h"))

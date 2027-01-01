@@ -29,7 +29,8 @@ EM_JS(void, bind_browser, (), {
         send(e.target.dataset.actionSubmit || 'submit', e.target.querySelector('input').value.trim());
     });
     document.addEventListener('keydown', e => {
-        if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey || dialog.open) return;
+        if (e.target.tagName === 'INPUT' || e.ctrlKey || e.metaKey || e.altKey || dialog.open ||
+            document.fullscreenElement || (e.repeat && e.key === 't')) return;
         if (Module.ccall('shortcut', 'number', ['string'], [e.key])) e.preventDefault();
     });
     const route = () => {
@@ -77,6 +78,22 @@ EM_JS(void, bind_browser, (), {
 })
 
 EM_JS(int, connected, (), { return navigator.onLine; })
+EM_JS(int, in_theatre, (), { return !!document.querySelector('.player.theatre'); })
+EM_JS(int, toggle_theatre, (), {
+    const player = document.querySelector('.player');
+    if (!player) return 0;
+    const active = player.classList.toggle('theatre');
+    const button = player.querySelector('.theatre-toggle');
+    button.title = active ? 'Exit theatre mode (Esc)' : 'Theatre mode (T)';
+    button.focus({preventScroll:true});
+    if (!active) {
+        // Resizing the window can reflow the feed while the player is fixed.
+        const rect = player.getBoundingClientRect();
+        if (rect.top < document.querySelector('header').offsetHeight || rect.bottom > innerHeight)
+            player.scrollIntoView({block:'center'});
+    }
+    return 1;
+})
 EM_JS(void, offline_notice, (int active), {
     document.getElementById('offline').hidden = !active;
 })

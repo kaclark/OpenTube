@@ -136,6 +136,8 @@ When using localhost, choose **Copy public PeerTube link** or **Copy public Invi
 - Follows, likes, bookmarks and the last 100 played videos live in this browser’s local storage. They do not modify a PeerTube account. Settings lets you pause or clear watch history. Comments are read-only.
 - The artwork in `public/maven.webp` is a generated illustration used for the blank Project Maven thumbnail. The override checks both the video UUID and preview filename. `public/night.svg` supplies the instance artwork and a fallback avatar. Inter is bundled locally under the SIL Open Font License.
 
+Start a video and select **Theatre mode** in the upper-right corner of the player to fill the browser window while keeping your tabs and desktop accessible. Use the **×** in the same corner to return to the feed. When OpenTube has keyboard focus, `T` toggles theatre mode and `Esc` exits it.
+
 Press `/` for search, `H` for Home, `E` for Explore, `B` for Bookmarks and Escape to close a dialog.
 
 ## Build and deployment

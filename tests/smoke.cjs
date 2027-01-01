@@ -106,6 +106,13 @@ async function check(page) {
         timeout: 20000,
       }),
     );
+  await page.keyboard.press("t");
+  await wait(".player.theatre");
+  assert.deepEqual(await page.locator(".media video, .media iframe").boundingBox(),
+    { x: 0, y: 0, ...page.viewportSize() });
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+  await click("[data-action=theatre]");
+  assert(await handle.evaluate(v => v.isConnected && !v.paused && v.currentTime > 0.25));
   await navigate("history");
   await wait("article");
   await click("[data-action=clear]");
