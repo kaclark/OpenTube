@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define LINK_SIZE (ORIGIN_SIZE + 256)
 #define ICON(id) "<svg aria-hidden=true><use href='#" id "'/></svg>"
@@ -26,6 +27,8 @@ enum Page {
     BOOKMARKS,
     LIKES,
     HISTORY,
+    SUB_FEED,
+    SUB_CHANNELS,
     SEARCH,
     CHANNEL,
     POST
@@ -33,16 +36,22 @@ enum Page {
 enum Request { FEED, SUGGEST, COUNT, COMMENTS, PLAY, CONFIG, IV_FEED, IV_FALLBACK, IV_COMMENTS, SUBSCRIPTIONS, CARD, CATALOG_LIST };
 enum Source { PEER = 1, IV = 2, SHARED = 4, CATALOG = 8 };
 static const char *paths[] = {"latest",   "trending",  "following", "explore", "popular", "live",
-                              "channels", "bookmarks", "likes",     "history", "search",  "channel", "post"};
+                              "channels", "bookmarks", "likes",     "history", "subscriptions",
+                              "subscription-channels", "search", "channel", "post"};
 static const char *titles[] = {"Home",         "Home",    "Home",     "Explore",
                                "Explore",      "Explore", "Channels", "Bookmarks",
-                               "Liked videos", "History", "Search",   "Channel", "Post"};
+                               "Liked videos", "History", "Subscriptions",
+                               "Subscriptions", "Search", "Channel", "Post"};
 static enum Page page;
 static Json *items, *channels, *library;
 static int serial, card_id, comments_id, play_id, channel_total = -1, video_total = -1;
 static int pending, failed, playing, next_sources, peer_offset, iv_page;
 static int offline, import_enabled, import_owner;
 static Json *peer_batch, *iv_batch;
+static Json *shared_rows, *shared_cursor;
+static time_t shared_updated;
+static char *channel_cursor;
+static void receive_shared(void);
 
 /* Each source has a stable follow key, a public slug and an independently loaded snapshot.
  * Whole-channel snapshots share the upstream channel key with posts in Latest. */
@@ -474,6 +483,43 @@ static void empty_state(void) {
     add("</div>");
 }
 
+static int shared_enabled(void) {
+    return iv_host && same(iv_origin, iv_default);
+}
+
+static void subscription_header(void) {
+    int total = cJSON_GetArraySize(shared_rows);
+    add("<div class=sub-info>");
+    if (page == SUB_CHANNELS) {
+        fmt("<h2>Following on this device · %d</h2>", cJSON_GetArraySize(list(FOLLOWING)));
+        add("<a class=blue href='#following'>View following feed " ICON("arrow") "</a></div>");
+        Json *channel;
+        cJSON_ArrayForEach(channel, list(FOLLOWING)) person(channel, 1);
+        if (!cJSON_GetArraySize(list(FOLLOWING)))
+            add("<div class=sub-note>Follow a channel to add it here.</div>");
+        add("<div class=sub-info>");
+        fmt("<h2>Shared feed · %d channels</h2>", cJSON_GetArraySize(items));
+    } else {
+        add("<h2>Shared feed</h2>");
+        if (total)
+            fmt("<strong>%d videos</strong>", total);
+    }
+    if (!shared_enabled())
+        add("<button class=blue data-action=source>Invidious settings</button>");
+    else if (shared_updated) {
+        char date[40] = "";
+        strftime(date, sizeof date, "%b %e, %Y", gmtime(&shared_updated));
+        fmt("<small>Updated %s · Refreshes every 3 days</small>", date);
+    }
+    add("</div>");
+    if (page == SUB_CHANNELS && shared_enabled()) {
+        add("<div class=sub-note>Channels with videos in the linked Invidious feed. "
+            "Follow adds a channel to this browser. <a class=blue" EXTERNAL " href='");
+        add(iv_origin);
+        add("/subscription_manager'>Manage Invidious subscriptions " ICON("external") "</a></div>");
+    }
+}
+
 static void render(int start) {
     Json *v;
     int i = 0, shown = 0;
@@ -481,7 +527,11 @@ static void render(int start) {
         playing = -1;
     if (page == HISTORY && cJSON_GetArraySize(items))
         add("<button data-action=clear>Clear history</button>");
+    if (page == FOLLOWING)
+        add("<a href='#subscription-channels'>Subscriptions</a>");
     flush("tools");
+    if (!start && (page == SUB_FEED || page == SUB_CHANNELS))
+        subscription_header();
     if (!start && page == CHANNEL && items && items->child)
         person(get(items->child, "channel"), 1);
     cJSON_ArrayForEach(v, items) {
@@ -493,7 +543,7 @@ static void render(int start) {
         shown++;
         if (index < start)
             continue;
-        if (page == CHANNELS)
+        if (page == CHANNELS || page == SUB_CHANNELS)
             person(v, 1);
         else
             post(v, index);
@@ -511,7 +561,14 @@ static void render(int start) {
         flush("entries");
     if (pending)
         add("<div class=status>Loading…</div>");
-    else if (offline && !shown && !in_library() && page != FOLLOWING)
+    else if (!shown && (page == SUB_FEED || page == SUB_CHANNELS)) {
+        if (offline)
+            add("<div class=status>Connect to see the shared feed.</div>");
+        else if (!shared_enabled())
+            add("<div class=status>The shared feed uses the server’s default Invidious instance.</div>");
+        else
+            add("<div class=status>No subscription videos available. <button class=retry data-action=retry>Try again</button></div>");
+    } else if (offline && !shown && !in_library() && page != FOLLOWING)
         add("<div class=status><h2>Unavailable offline</h2>Try a saved post or a saved channel."
             "<br><a class=pill href='#bookmarks'>Bookmarks</a></div>");
     else if (failed) {
@@ -522,7 +579,7 @@ static void render(int start) {
         empty_state();
     if (!offline && !pending && next_sources)
         add("<div class=status><button class=pill data-action=morepage>Load more</button></div>");
-    else if (!offline && shown && !pending && !failed && page <= FOLLOWING)
+    else if (!offline && shown && !pending && !failed && (page <= FOLLOWING || page == SUB_FEED))
         add("<div class=caught>" ICON("check") "You’re all caught up</div>");
     flush("tail");
 }
@@ -596,19 +653,26 @@ static void load_page(void) {
             request(url, CATALOG_LIST + i, serial);
         }
     }
-    if (pending & SHARED)
-        request("/subscriptions", SUBSCRIPTIONS, serial);
+    if ((pending & SHARED) && !shared_rows)
+        request("/subscriptions?view=feed", SUBSCRIPTIONS, serial);
     if (pending & IV) {
         if (page == POST || page == CHANNEL) {
             if (page == POST)
                 snprintf(url, sizeof url, "videos/%s", term + 3);
-            else
+            else if (channel_cursor) {
+                char *path = malloc(128 + 3 * strlen(channel_cursor));
+                int n = sprintf(path, "channels/%s/videos?continuation=", term + 3);
+                encode(path + n, channel_cursor);
+                iv_request(path, IV_FEED, serial);
+                free(path);
+            } else
                 snprintf(url, sizeof url, "channels/%s/videos", term + 3);
         } else if (page == SEARCH)
             snprintf(url, sizeof url, "search?q=%s&type=video&page=%d", query, iv_page);
         else
             snprintf(url, sizeof url, "%s", page == TRENDING ? "trending" : "popular");
-        iv_request(url, IV_FEED, serial);
+        if (!channel_cursor)
+            iv_request(url, IV_FEED, serial);
     }
     if (pending & PEER) {
         if (page == POST)
@@ -631,6 +695,8 @@ static void load_page(void) {
         api_request(url, FEED, serial);
     }
     render(cJSON_GetArraySize(items));
+    if ((pending & SHARED) && shared_rows)
+        receive_shared();
 }
 
 static void open_page(void) {
@@ -639,6 +705,11 @@ static void open_page(void) {
     play_id++;
     cJSON_Delete(items);
     items = NULL;
+    cJSON_Delete(shared_rows);
+    shared_rows = shared_cursor = NULL;
+    shared_updated = 0;
+    free(channel_cursor);
+    channel_cursor = NULL;
     cJSON_Delete(peer_batch);
     cJSON_Delete(iv_batch);
     peer_batch = iv_batch = NULL;
@@ -664,13 +735,22 @@ static void open_page(void) {
         add("<a href='#latest'>Latest</a><a href='#trending'>Trending</a><a href='#following'>Following</a>");
     else if (page <= LIVE)
         add("<a href='#explore'>Most viewed</a><a href='#popular'>Most liked</a><a href='#live'>Live now</a>");
+    else if (page == SUB_FEED || page == SUB_CHANNELS)
+        add("<a href='#subscriptions'>Videos</a><a href='#subscription-channels'>Channels</a>");
     flush("tabs");
     highlight(".tabs a", paths[page]);
     highlight("nav a", paths[page <= FOLLOWING                ? LATEST
                              : page <= LIVE || page == SEARCH ? EXPLORE
+                             : page == SUB_CHANNELS           ? SUB_FEED
                              : page == CHANNEL                ? CHANNELS
                                                               : page]);
-    if (in_library()) {
+    if (page == SUB_FEED || page == SUB_CHANNELS) {
+        if (shared_enabled() && !offline) {
+            next_sources = SHARED;
+            load_page();
+        } else
+            render(0);
+    } else if (in_library()) {
         items = cJSON_Duplicate(list(page), 1);
         render(0);
     } else if (page == FOLLOWING && !cJSON_GetArraySize(list(FOLLOWING)))
@@ -685,7 +765,7 @@ static void open_page(void) {
             next_sources = 0;
         else if (iv_host && (page <= EXPLORE || page == SEARCH))
             next_sources |= IV;
-        if (page == LATEST && iv_host && same(iv_origin, iv_default))
+        if ((page == LATEST || page == FOLLOWING) && shared_enabled())
             next_sources |= SHARED;
         if (page == FOLLOWING && iv_host) {
             for (int i = 0; i < CATALOG_COUNT; i++)
@@ -902,8 +982,8 @@ static void finish_batch(void) {
     while ((peer_batch && peer_batch->child) || (iv_batch && iv_batch->child)) {
         Json *p = peer_batch ? peer_batch->child : NULL;
         Json *i = iv_batch ? iv_batch->child : NULL;
-        if (i && (page == FOLLOWING ? in_snapshot(i)
-                                     : iv_duplicate(peer_batch, i) || iv_duplicate(items, i))) {
+        if (i && ((page == FOLLOWING && in_snapshot(i)) ||
+                  iv_duplicate(peer_batch, i) || iv_duplicate(items, i))) {
             cJSON_DeleteItemFromArray(iv_batch, 0);
             continue;
         }
@@ -974,7 +1054,7 @@ static void receive_iv(Json *response, int id, int type, int status) {
             int pos = 0;
             Json *other;
             cJSON_ArrayForEach(other, iv_batch) {
-                if ((page == LATEST || page == FOLLOWING) &&
+                if ((page == LATEST || page == FOLLOWING || page == SUB_FEED) &&
                     strcmp(str(v, "publishedAt"), str(other, "publishedAt")) > 0)
                     break;
                 if (page == EXPLORE && num(v, "views") > num(other, "views"))
@@ -983,6 +1063,15 @@ static void receive_iv(Json *response, int id, int type, int status) {
             }
             cJSON_InsertItemInArray(iv_batch, pos, v);
         }
+        if (page == CHANNEL && videos->child) {
+            const char *cursor = str(response, "continuation");
+            if (*cursor && strlen(cursor) <= 16384 && (!channel_cursor || !same(cursor, channel_cursor))) {
+                free(channel_cursor);
+                channel_cursor = malloc(strlen(cursor) + 1);
+                strcpy(channel_cursor, cursor);
+                next_sources |= IV;
+            }
+        }
         if (page == SEARCH && cJSON_GetArraySize(videos) >= PAGE_SIZE && iv_batch->child) {
             next_sources |= IV;
             iv_page++;
@@ -990,6 +1079,53 @@ static void receive_iv(Json *response, int id, int type, int status) {
     }
     pending &= ~(type == SUBSCRIPTIONS ? SHARED : IV);
     finish_batch();
+}
+
+/* Page through a single snapshot so a refresh cannot shift entries mid-scroll. */
+static void receive_shared(void) {
+    if (page == SUB_CHANNELS) {
+        items = cJSON_CreateArray();
+        Json *row;
+        cJSON_ArrayForEach(row, shared_rows) {
+            if (!*str(row, "authorId"))
+                continue;
+            Json *video = iv_video(row);
+            if (!video)
+                continue;
+            Json *channel = cJSON_DetachItemFromObjectCaseSensitive(video, "channel"), *other;
+            cJSON_Delete(video);
+            cJSON_ArrayForEach(other, items)
+                if (same(str(channel, "uuid"), str(other, "uuid")))
+                    break;
+            if (other)
+                cJSON_Delete(channel);
+            else
+                cJSON_AddItemToArray(items, channel);
+        }
+        pending &= ~SHARED;
+        render(0);
+        return;
+    }
+
+    Json *batch = cJSON_CreateArray();
+    int count = 0;
+    while (shared_cursor && count < 30) {
+        Json *row = shared_cursor;
+        shared_cursor = row->next;
+        if (page == FOLLOWING) {
+            Json *video = iv_video(row), *channel = get(video, "channel");
+            int include = channel && !catalog_for(str(channel, "uuid")) && index_of(FOLLOWING, channel) >= 0;
+            cJSON_Delete(video);
+            if (!include)
+                continue;
+        }
+        cJSON_AddItemReferenceToArray(batch, row);
+        count++;
+    }
+    if (shared_cursor)
+        next_sources |= SHARED;
+    receive_iv(batch, serial, SUBSCRIPTIONS, 200);
+    cJSON_Delete(batch);
 }
 
 static void receive_post(Json *response, int status, int source) {
@@ -1059,7 +1195,16 @@ void received(int type, int id, const char *body, int status) {
         finish_batch();
     } else if (feed_request && page == POST)
         receive_post(response, status, type == FEED ? PEER : IV);
-    else if (type == IV_FEED || type == IV_FALLBACK || type == SUBSCRIPTIONS)
+    else if (type == SUBSCRIPTIONS) {
+        shared_updated = num(response, "updated");
+        if (cJSON_IsArray(response)) {
+            shared_rows = response;
+            response = NULL;
+        } else if (cJSON_IsArray(get(response, "videos")))
+            shared_rows = cJSON_DetachItemFromObjectCaseSensitive(response, "videos");
+        shared_cursor = shared_rows ? shared_rows->child : NULL;
+        receive_shared();
+    } else if (type == IV_FEED || type == IV_FALLBACK)
         receive_iv(response, id, type, status);
     else if (type == FEED) {
         pending &= ~PEER;
@@ -1087,6 +1232,14 @@ static Json *find_channel(int id, const char *value) {
     Catalog *catalog = catalog_for(value);
     if (catalog)
         return catalog->channel;
+    if (page == SUB_CHANNELS) {
+        Json *sources[] = {list(FOLLOWING), items};
+        for (int i = 0; i < 2; i++)
+            cJSON_ArrayForEach(entry, sources[i])
+                if (iv_key(value) ? same(str(entry, "uuid"), value) :
+                    (!is_iv(entry) && num(entry, "id") == id))
+                    return entry;
+    }
     if (iv_key(value)) {
         cJSON_ArrayForEach(entry, items) {
             Json *ch = get(entry, "channel");
@@ -1182,7 +1335,7 @@ static void share_dialog(Json *video, int index) {
 
 static void video_action(const char *action, int index) {
     Json *v = cJSON_GetArrayItem(items, index);
-    if (!v || page == CHANNELS)
+    if (!v || page == CHANNELS || page == SUB_CHANNELS)
         return;
     if ((same(action, "import") || same(action, "publish")) && import_owner && is_iv(v)) {
         if (offline) {
@@ -1363,7 +1516,7 @@ void dispatch(const char *action, const char *value) {
         sidebar();
         if (page == FOLLOWING)
             open_page();
-        else if (page == CHANNELS || page == CHANNEL)
+        else if (page == CHANNELS || page == CHANNEL || page == SUB_CHANNELS)
             render(0);
     } else
         video_action(action, index);

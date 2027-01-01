@@ -11,6 +11,7 @@ services:
       OPENTUBE_ORIGIN: "${OPENTUBE_ORIGIN:-}"
     volumes:
       - ./private:/srv/opentube/private:ro
+      - ./feed-cache:/srv/opentube/feed-cache
     read_only: true
     cap_drop:
       - ALL

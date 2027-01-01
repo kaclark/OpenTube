@@ -20,9 +20,11 @@ static int iv_key(const char *key) {
 static int is_iv(Json *item) { return iv_key(str(item, "uuid")); }
 
 static void iv_request(const char *path, int type, int id) {
-    char url[ORIGIN_SIZE + 2064];
-    snprintf(url, sizeof url, "%s/api/v1/%s", iv_origin, path);
+    size_t size = strlen(iv_origin) + strlen(path) + 10;
+    char *url = malloc(size);
+    snprintf(url, size, "%s/api/v1/%s", iv_origin, path);
     request(url, type, id);
+    free(url);
 }
 
 static Json *iv_video(Json *src) {

@@ -92,6 +92,7 @@ def main():
     args = parser.parse_args()
     if args.disconnect:
         CREDENTIAL.unlink(missing_ok=True)
+        (ROOT / "feed-cache" / "videos.json").unlink(missing_ok=True)
         print("Local feed authorization removed. Revoke the token in the Invidious token manager too.")
         return
     origin = configured_origin(args.port)

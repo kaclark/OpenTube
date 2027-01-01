@@ -27,7 +27,7 @@ Open [127.0.0.1:8881](http://127.0.0.1:8881). Compose publishes the port on the 
 - After editing `.env`, run `docker compose up -d --wait` to apply the new settings. Compose passes the two public origins to the container.
 - After editing source files or importing snapshots, run `docker compose up -d --build --wait`. The build compiles C and WebAssembly and copies the public assets into the runtime image.
 - The optional feed credential lives in the host directory `private/`, mounted read-only. The container runs as UID and GID 1000 by default. When connecting a feed on a host with different IDs, set `OPENTUBE_UID` and `OPENTUBE_GID` in `.env` to the numeric values of `id -u` and `id -g`. The credential must belong to the server user and have mode 600.
-- For an existing installation with the credential at the project root, move `.invidious-feed.json` to `private/.invidious-feed.json` before switching. Keep `private/` and `.env` out of shared archives.
+- For an existing installation with the credential at the project root, move `.invidious-feed.json` to `private/.invidious-feed.json` before switching. Keep `private/`, `feed-cache/` and `.env` out of shared archives. Compose mounts `feed-cache/` separately for writing. It should belong to the same server user.
 
 ## Run natively
 
@@ -60,14 +60,22 @@ Latest and Following include videos from the Invidious popular list ordered by p
 
 Each PeerTube instance has its own local library. Invidious bookmarks, likes, follows and watch history use YouTube identifiers within that library. Saved Invidious posts are hidden while the source is off and return when it is enabled.
 
+## Browse subscriptions
+
+Open **Subscriptions → Videos** for the shared Invidious feed. **Load more** shows the next 30 videos from the same snapshot. Latest mixes these videos with the other sources. Individual Invidious channel pages also offer **Load more** when the instance returns a continuation.
+
+**Subscriptions → Channels** lists all the channels followed in this browser, followed by distinct channels represented in the shared feed. **Follow** and **Following** change the local list only. Signing in as the local admin does not sync follows across devices. The feed token cannot list subscriptions without any feed entries. The link to Invidious opens the subscription manager for the account signed in there.
+
 ## Publish subscription videos from one Invidious account
 
-This is optional and public. Anyone who opens Latest or requests `/subscriptions` can see the selected videos and infer which channels the connected account follows. Use an account whose owner has agreed to that disclosure. Visitors’ own Following tabs remain local.
+This is optional and public. Anyone who opens Latest, opens Subscriptions or requests `/subscriptions` can see the selected videos and infer which channels the connected account follows. Use an account whose owner has agreed to that disclosure. Visitors’ own Following tabs remain local.
 
 1. Configure an HTTPS Invidious origin and start OpenTube.
 2. On the machine running OpenTube, run `python3 scripts/connect_feed.py` from a desktop session with `xdg-open`. Use `--port` if the server is on a different local port.
 3. Sign in directly on the configured Invidious instance. Approve only [GET:feed](https://docs.invidious.io/api/authenticated-endpoints/). The browser returns to a one-time loopback callback. The helper requests 30 days of access and saves a private, origin-bound credential in `private/.invidious-feed.json`. This file must stay outside `public/` and out of source control.
-4. Reload Latest after a few seconds. The server polls for up to 30 recent videos every five minutes. Only selected video metadata is published. The authenticated response, notifications, credentials and account information are excluded. Visitors using a different Invidious instance or PeerTube-only mode won't see these entries in their feed.
+4. Open **Subscriptions** after a few seconds. The server requests up to 50 pages of 100 entries, stops when the feed ends and removes duplicate videos. Only selected public video metadata is published. Notifications, credentials and private account details are excluded. The shared feed is available when using the server’s default Invidious source.
+
+The server saves the feed in `feed-cache/videos.json` and refreshes it every 72 hours. Reloading or restarting the app reuses the saved list. The browser refresh button reads the latest cached copy. A temporary upstream failure leaves the last successful list available for up to seven days. When the initial fetch fails and no snapshot exists, the server retries after ten minutes. Disconnecting the feed or an authorization rejection stops the server from serving that snapshot.
 
 To renew the connection, run the helper again. To stop publishing, run `python3 scripts/connect_feed.py --disconnect` and revoke the token in the Invidious token manager. Previously viewed videos may remain in visitors’ local histories and bookmarks.
 
@@ -155,6 +163,8 @@ With OpenTube running, Node.js and Playwright with Chromium installed, run `node
 The smoke test exercises the live catalog, browser-local actions, playback, search and mobile navigation in a temporary browser context. It needs a reachable instance with a playable video in the first listed channel.
 
 After `make`, run `python3 tests/config.py` to verify configuration handling and `python3 tests/previews.py` to check link cards against a local test provider. With the app running, `node tests/invidious.cjs` tests mixed feeds, duplicate removal, source selection and outages against simulated API responses.
+
+Run `node tests/subscriptions.cjs` to test shared videos, channel pagination, local follows and the mobile layout. Run `python3 tests/subscription-cache.py` after building the native server to check cache timing, outages and disconnection.
 
 Run `node tests/startup.cjs` to verify that the page can recover from a failed WebAssembly download and reload with matching assets.
 
