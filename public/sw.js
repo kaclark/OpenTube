@@ -87,7 +87,7 @@ self.addEventListener("fetch", event => {
   const url = new URL(r.url);
   const path = url.pathname;
   if (url.origin === self.location.origin) {
-    if (r.mode === "navigate" && (path === "/" || path === "/index.html"))
+    if (r.mode === "navigate" && (path === "/" || path === "/index.html" || path.startsWith("/post/")))
       event.respondWith(fresh(r, "/"));
     else if (!url.search && catalogs.includes(path))
       event.respondWith(fresh(r, path));

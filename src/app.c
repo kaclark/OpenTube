@@ -8,7 +8,6 @@
 #include <string.h>
 
 #define LINK_SIZE (ORIGIN_SIZE + 256)
-#define MAVEN "dabb0684-c455-42eb-9e40-b94283aa5777"
 #define ICON(id) "<svg aria-hidden=true><use href='#" id "'/></svg>"
 #define EXTERNAL " target='_blank' rel='noopener noreferrer'"
 #define same(a, b) (strcmp((a), (b)) == 0)
@@ -31,7 +30,7 @@ enum Page {
     CHANNEL,
     POST
 };
-enum Request { FEED, SUGGEST, COUNT, COMMENTS, PLAY, CONFIG, IV_FEED, IV_FALLBACK, IV_COMMENTS, SUBSCRIPTIONS, CATALOG_LIST };
+enum Request { FEED, SUGGEST, COUNT, COMMENTS, PLAY, CONFIG, IV_FEED, IV_FALLBACK, IV_COMMENTS, SUBSCRIPTIONS, CARD, CATALOG_LIST };
 enum Source { PEER = 1, IV = 2, SHARED = 4, CATALOG = 8 };
 static const char *paths[] = {"latest",   "trending",  "following", "explore", "popular", "live",
                               "channels", "bookmarks", "likes",     "history", "search",  "channel", "post"};
@@ -40,7 +39,7 @@ static const char *titles[] = {"Home",         "Home",    "Home",     "Explore",
                                "Liked videos", "History", "Search",   "Channel", "Post"};
 static enum Page page;
 static Json *items, *channels, *library;
-static int serial, comments_id, play_id, channel_total = -1, video_total = -1;
+static int serial, card_id, comments_id, play_id, channel_total = -1, video_total = -1;
 static int pending, failed, playing, next_sources, peer_offset, iv_page;
 static int offline, import_enabled, import_owner;
 static Json *peer_batch, *iv_batch;
@@ -364,13 +363,13 @@ static void thumbnail(Json *v) {
         image = str(v, "thumbnailPath");
     add("<img alt='' loading=lazy src='");
     /* Use the local illustration only while this specific blank preview is current. */
-    if (same(str(v, "uuid"), MAVEN) && strstr(image, "bb243b48-f83a-426c-b28a-27a07205047f"))
-        add("maven.webp");
+    if (use_maven_art(str(v, "uuid"), image))
+        add("/maven.webp");
     else if (*image == '/') {
         add(is_iv(v) ? iv_origin : instance);
         escape(image);
     } else
-        add("night.svg");
+        add("/night.svg");
     add("'>");
 }
 
@@ -410,7 +409,7 @@ static void post(Json *v, int i) {
         add("</span>");
     }
     add("<span>·</span>");
-    add("<a class=permalink aria-label='Open post' href='#post/");
+    add("<a class=permalink aria-label='Open post' href='/post/");
     escape(str(v, "uuid"));
     add("'>");
     if (*str(v, "publishedAt"))
@@ -528,17 +527,6 @@ static void render(int start) {
     flush("tail");
 }
 
-static int valid_uuid(const char *id) {
-    if (strlen(id) != 36)
-        return 0;
-    for (int i = 0; i < 36; i++) {
-        int dash = i == 8 || i == 13 || i == 18 || i == 23;
-        if (dash ? id[i] != '-' : !isxdigit((unsigned char)id[i]))
-            return 0;
-    }
-    return 1;
-}
-
 /* Keep a bounded first page for each public timeline. Never persist searches,
  * comments, player responses, or raw account data. Check both origins on read. */
 static void save_snapshot(void) {
@@ -604,12 +592,12 @@ static void load_page(void) {
     serial++;
     for (int i = 0; i < CATALOG_COUNT; i++) {
         if (pending & (CATALOG << i)) {
-            snprintf(url, sizeof url, "%s.json", catalogs[i].slug);
+            snprintf(url, sizeof url, "/%s.json", catalogs[i].slug);
             request(url, CATALOG_LIST + i, serial);
         }
     }
     if (pending & SHARED)
-        request("subscriptions", SUBSCRIPTIONS, serial);
+        request("/subscriptions", SUBSCRIPTIONS, serial);
     if (pending & IV) {
         if (page == POST || page == CHANNEL) {
             if (page == POST)
@@ -1039,6 +1027,11 @@ void received(int type, int id, const char *body, int status) {
             free(stored);
         }
         start_app(response);
+    } else if (type == CARD) {
+        if (id == card_id && cJSON_IsString(response) && *response->valuestring) {
+            escape(response->valuestring);
+            flush("share-summary");
+        }
     } else if (type == PLAY)
         playback(response);
     else if (type == COMMENTS || type == IV_COMMENTS)
@@ -1160,7 +1153,7 @@ static void share_dialog(Json *video, int index) {
     thumbnail(video);
     add("<div><strong>");
     escape(str(video, "name"));
-    add("</strong><small>");
+    add("</strong><small id=share-summary>");
     escape(str(get(video, "channel"), "displayName"));
     add("</small></div></div>");
     if (has_share_sheet())
@@ -1178,6 +1171,13 @@ static void share_dialog(Json *video, int index) {
         ICON("copy") "Copy public %s link</button>", index, provider);
     remote_link(video, is_iv(video) ? "Watch on Invidious" : "Watch on PeerTube");
     show("Share post");
+    const char *key = str(video, "uuid");
+    card_id++;
+    if (!offline && (valid_uuid(key) || (iv_key(key) && strlen(key) == 14))) {
+        char path[48];
+        snprintf(path, sizeof path, "/card/%.36s", key);
+        request(path, CARD, card_id);
+    }
 }
 
 static void video_action(const char *action, int index) {
@@ -1216,7 +1216,7 @@ static void video_action(const char *action, int index) {
         if (same(action, "copy") || (via_app && local_host()))
             watch_url(v, url);
         else
-            snprintf(url, sizeof url, "#post/%.36s", str(v, "uuid"));
+            snprintf(url, sizeof url, "/post/%.36s", str(v, "uuid"));
         modal(NULL);
         share_link(url, str(v, "name"), action);
     } else if (same(action, "more")) {
@@ -1474,7 +1474,7 @@ static void start_app(Json *config) {
 int main(void) {
     init_strings();
     if (connected())
-        request("config", CONFIG, 0);
+        request("/config", CONFIG, 0);
     else
         received(CONFIG, 0, "", 0);
     return 0;

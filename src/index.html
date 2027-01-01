@@ -8,9 +8,9 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-title" content="OpenTube">
-  <link rel="icon" href="logo.svg">
-  <link rel="preload" href="inter.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="ot-@BUILD@.css">
+  <link rel="icon" href="/logo.svg">
+  <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/ot-@BUILD@.css">
   <script>
     if ("serviceWorker" in navigator && isSecureContext) {
       navigator.serviceWorker.register("/sw.js?v=@BUILD@", {updateViaCache: "none"})
@@ -31,7 +31,7 @@
     }
     var Module = { onAbort: startupFailed };
   </script>
-  <script defer src="ot-@BUILD@.js" onerror="startupFailed()"></script>
+  <script defer src="/ot-@BUILD@.js" onerror="startupFailed()"></script>
 </head>
 <body>
 <svg aria-hidden="true" style="display:none" xmlns="http://www.w3.org/2000/svg">
@@ -61,7 +61,7 @@
 </svg>
 <div class="layout">
   <aside class="left">
-    <a class="brand" href="#latest"><img src="logo.svg" alt="">OpenTube</a>
+    <a class="brand" href="#latest"><img src="/logo.svg" alt="">OpenTube</a>
     <nav aria-label="Main">
       <a href="#latest" aria-label="Home"><svg><use href="#home"/></svg><span>Home</span></a>
       <a href="#explore" aria-label="Explore"><svg><use href="#compass"/></svg><span>Explore</span></a>
@@ -81,7 +81,7 @@
   <main>
     <header>
       <div class="heading">
-        <a class="mobile" href="#latest" aria-label="Home"><img src="logo.svg" alt=""></a>
+        <a class="mobile" href="#latest" aria-label="Home"><img src="/logo.svg" alt=""></a>
         <h1 id="title">Home</h1>
         <div id="tools"></div>
         <button class="round" data-action="refresh" title="Refresh" aria-label="Refresh"><svg><use href="#refresh"/></svg></button>

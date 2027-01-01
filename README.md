@@ -123,7 +123,11 @@ The catalog is a snapshot. To refresh it, run `python3 scripts/import_lectures.p
 
 ## Sharing a post
 
-Select the share arrow under a video or choose **Share post** from its menu. **Copy post link** opens the individual post in OpenTube. The timestamp is also a link to that post.
+Select the share arrow under a video or choose **Share post** from its menu. The dialog previews the thumbnail, title, channel, runtime and a short excerpt when available. **Copy post link** copies the same OpenTube URL as the timestamp.
+
+Public post links use `/post/<uuid>` for PeerTube or `/post/iv:<video-id>` for Invidious. OpenTube serves Open Graph and Twitter card metadata in the HTML so apps can show a rich preview without running JavaScript. Each receiving app controls its layout and caching. Old `/#post/…` links still open in a browser. Copy a fresh post link to get a preview.
+
+Forward `/post/` and `/card/` to the OpenTube server through the reverse proxy. For HTTPS deployments, set `OPENTUBE_ORIGIN` to the public OpenTube origin for canonical URLs and local artwork. This setting also enables the admin sign-in UI on HTTPS PeerTube deployments. Without it, the server uses HTTP and the request host. The server requests public video details only from the configured instances and caches up to 64 summaries in memory for five minutes. An Invidious override in one browser does not change the server’s preview source.
 
 When using localhost, choose **Copy public PeerTube link** or **Copy public Invidious link** to send a link to someone on another device. Email and the device share sheet use the source URL automatically on localhost. When you visit OpenTube through a shared hostname, they use the OpenTube post URL instead. The share sheet appears only in browsers that support it.
 
@@ -150,7 +154,7 @@ With OpenTube running, Node.js and Playwright with Chromium installed, run `node
 
 The smoke test exercises the live catalog, browser-local actions, playback, search and mobile navigation in a temporary browser context. It needs a reachable instance with a playable video in the first listed channel.
 
-Run `python3 tests/config.py` after building the server to verify configuration handling. With the app running, `node tests/invidious.cjs` tests mixed feeds, duplicate removal, source selection and outages against simulated API responses.
+After `make`, run `python3 tests/config.py` to verify configuration handling and `python3 tests/previews.py` to check link cards against a local test provider. With the app running, `node tests/invidious.cjs` tests mixed feeds, duplicate removal, source selection and outages against simulated API responses.
 
 Run `node tests/startup.cjs` to verify that the page can recover from a failed WebAssembly download and reload with matching assets.
 

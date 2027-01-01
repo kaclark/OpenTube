@@ -35,6 +35,8 @@ async function check(p) {
         json: body,
         headers: { "access-control-allow-origin": "*" },
       });
+    if (url.origin === new URL(app).origin && url.pathname.startsWith("/card/"))
+      return json("Example · 2:05 — A sample <video> description.");
     if (url.origin === new URL(app).origin && url.pathname === "/subscriptions")
       return json([video, { ...video, videoId: "subscr12345", title: "Subscription video" }]);
     if (url.origin === new URL(app).origin)
@@ -74,13 +76,16 @@ async function check(p) {
   assert.equal(await ivPost.locator(".title").innerText(), video.title);
   await ivPost.locator(".save").click();
   await ivPost.locator("[data-action=share]").click();
+  await p.locator("#share-summary:has-text('A sample')").waitFor();
+  assert.equal(await p.locator("#share-summary").textContent(), "Example · 2:05 — A sample <video> description.");
+  assert.equal(await p.locator("#share-summary video").count(), 0);
   assert.equal(
     await p.locator("dialog a").getAttribute("href"),
     iv + "/watch?v=" + video.videoId,
   );
   await p.keyboard.press("Escape");
   await ivPost.locator(".permalink").click();
-  await p.waitForURL("**/#post/iv:*");
+  await p.waitForURL("**/post/iv:*");
   await ivPost.locator(".media button").click();
   assert(
     (await p.locator("iframe").getAttribute("src")).startsWith(
@@ -139,13 +144,13 @@ async function check(p) {
     (await p.locator(".source-info").innerText()).includes(new URL(iv).host),
   );
   const catalog = require("../public/centre-place-lectures.json");
-  const links = catalog.videos.map(v => "#post/iv:" + v.videoId);
+  const links = catalog.videos.map(v => "/post/iv:" + v.videoId);
   assert.equal(new Set(links).size, 282);
   await click("nav [href='#channels']");
   await click(".channel-row .name[href='#channel/centre-place-lectures']");
   const lectures = p.locator("article .permalink");
   await lectures.nth(281).waitFor({state: "attached"});
-  assert.deepEqual(await lectures.evaluateAll(nodes => nodes.map(a => a.hash)), links);
+  assert.deepEqual(await lectures.evaluateAll(nodes => nodes.map(a => a.pathname)), links);
   await click(".channel-row [data-action=follow]");
   // Catalog posts use content-visibility, which can clip fixed descendants.
   await p.locator("article .media button").nth(4).click();
@@ -165,7 +170,7 @@ async function check(p) {
   await p.goto(app + "/#following");
   await p.locator("[href='#following'][aria-current]").waitFor();
   await lectures.nth(281).waitFor({state: "attached"});
-  assert.deepEqual(await lectures.evaluateAll(nodes => nodes.map(a => a.hash)), links);
+  assert.deepEqual(await lectures.evaluateAll(nodes => nodes.map(a => a.pathname)), links);
   const uploads = [
     ["esoterica", 532],
     ["religion-for-breakfast", 391],
@@ -173,20 +178,20 @@ async function check(p) {
   ];
   for (const [slug, count] of uploads) {
     const snapshot = require("../public/" + slug + ".json");
-    const expected = snapshot.videos.map(row => "#post/iv:" + row.videoId);
+    const expected = snapshot.videos.map(row => "/post/iv:" + row.videoId);
     assert.equal(expected.length, count);
     assert.equal(new Set(expected).size, count);
     await click("nav [href='#channels']");
     await click(".channel-row .name[href='#channel/" + slug + "']");
     await p.locator("article .permalink").nth(count - 1).waitFor({state: "attached"});
-    assert.deepEqual(await p.locator("article .permalink").evaluateAll(nodes => nodes.map(a => a.hash)), expected);
+    assert.deepEqual(await p.locator("article .permalink").evaluateAll(nodes => nodes.map(a => a.pathname)), expected);
     assert.equal(await p.locator("#title").innerText(), snapshot.author);
     await click(".channel-row [data-action=follow]");
     links.push(...expected);
   }
   await p.goto(new URL("#following", app).href);
   await p.locator("article .permalink").nth(links.length - 1).waitFor({state: "attached", timeout: 15000});
-  assert.deepEqual(await p.locator("article .permalink").evaluateAll(nodes => nodes.map(a => a.hash)), links);
+  assert.deepEqual(await p.locator("article .permalink").evaluateAll(nodes => nodes.map(a => a.pathname)), links);
   assert.deepEqual(errors, []);
 }
 

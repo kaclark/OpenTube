@@ -56,7 +56,7 @@ async function check(page) {
   });
   await click("[data-action=share]");
   const publicURL = await page.locator("dialog a[href*='/videos/watch/']").getAttribute("href");
-  assert.equal(new URL(postURL).hash, "#post/" + publicURL.split("/").pop());
+  assert.equal(new URL(postURL).pathname, "/post/" + publicURL.split("/").pop());
   await click("dialog [data-action=copy-post]");
   assert.equal(await page.evaluate(() => window.copiedLink), postURL);
   await click("[data-action=share]");
@@ -68,6 +68,14 @@ async function check(page) {
   assert.equal(shared.title, postTitle);
   if (["127.0.0.1", "localhost", "[::1]"].includes(new URL(base).hostname))
     assert.equal(shared.url, publicURL);
+  else
+    assert.equal(shared.url, postURL);
+  await page.goto(new URL("#" + new URL(postURL).pathname.slice(1), base).href);
+  await page.waitForURL(postURL);
+  await wait("article");
+  await page.reload();
+  assert.equal(await page.locator('meta[property="og:title"]').getAttribute("content"), postTitle);
+  assert.equal(await page.locator('meta[name="twitter:card"]').getAttribute("content"), "summary_large_image");
   await page.goto(postURL);
   await page.reload();
   await wait("article");

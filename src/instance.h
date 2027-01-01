@@ -42,3 +42,19 @@ static const char *parse_instance(char origin[ORIGIN_SIZE], const char *value) {
     origin[size] = 0;
     return origin + prefix;
 }
+
+static int valid_uuid(const char *id) {
+    if (strlen(id) != 36)
+        return 0;
+    for (int i = 0; i < 36; i++) {
+        int dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? id[i] != '-' : !isxdigit((unsigned char)id[i]))
+            return 0;
+    }
+    return 1;
+}
+
+static int use_maven_art(const char *uuid, const char *image) {
+    return !strcmp(uuid, "dabb0684-c455-42eb-9e40-b94283aa5777") &&
+           strstr(image, "bb243b48-f83a-426c-b28a-27a07205047f");
+}

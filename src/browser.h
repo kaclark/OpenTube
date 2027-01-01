@@ -15,6 +15,13 @@ EM_JS(void, bind_browser, (), {
         Module.ccall('dispatch', null, ['string','string'], [action, value]);
     const dialog = document.querySelector('dialog');
     document.addEventListener('click', e => {
+        const post = e.target.closest('a.permalink');
+        if (post && !e.button && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            history.pushState(null, "", post.href);
+            route();
+            return;
+        }
         const button = e.target.closest('[data-action]');
         if (button) send(button.dataset.action, button.dataset.value);
         if (e.target === dialog) {
@@ -34,10 +41,18 @@ EM_JS(void, bind_browser, (), {
         if (Module.ccall('shortcut', 'number', ['string'], [e.key])) e.preventDefault();
     });
     const route = () => {
-        try { send('route', decodeURIComponent(location.hash.slice(1))); }
+        const post = location.pathname.startsWith('/post/');
+        let path = location.hash.slice(1);
+        if (!path && post) path = location.pathname.slice(1);
+        // Upgrade old hash links and clear a previous post path on feed navigation.
+        if (location.hash && path.startsWith('post/') && /^[A-Za-z0-9:_-]+$/.test(path.slice(5)))
+            history.replaceState(null, "", '/' + path);
+        else if (post && location.hash)
+            history.replaceState(null, "", '/' + location.hash);
+        try { send('route', decodeURIComponent(path)); }
         catch (e) { if (e instanceof URIError) location.hash = 'latest'; else throw e; }
     };
-    window.addEventListener('hashchange', route);
+    window.addEventListener('popstate', route);
     // Browsers can miss an online event if the page was reopened offline.
     const banner = document.getElementById('offline');
     let checking = false;
@@ -47,7 +62,7 @@ EM_JS(void, bind_browser, (), {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 5000);
         try {
-            const r = await fetch('config', {credentials:'omit', cache:'no-store', signal:controller.signal});
+            const r = await fetch('/config', {credentials:'omit', cache:'no-store', signal:controller.signal});
             if (r.ok && (await r.json()).peertube && navigator.onLine && !banner.hidden) send('online');
         } catch (_) {
             // Keep the saved feed until the instance is reachable.
@@ -71,7 +86,7 @@ EM_JS(void, bind_browser, (), {
     }
     document.addEventListener('error', e => {
         if (e.target.tagName === 'IMG' && e.target.closest('.media') && !e.target.src.endsWith('/night.svg'))
-            e.target.src = 'night.svg';
+            e.target.src = '/night.svg';
         if (e.target.tagName === 'VIDEO') send('embed', e.target.dataset.value);
     }, true);
     route();
@@ -109,7 +124,7 @@ EM_JS(int, offer_install, (), {
 })
 EM_JS(void, request, (const char *url, int type, int serial), {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), UTF8ToString(url) === 'config' ? 5000 : 15000);
+    const timeout = setTimeout(() => controller.abort(), UTF8ToString(url) === '/config' ? 5000 : 15000);
     let status = 0;
     fetch(UTF8ToString(url), {signal:controller.signal,credentials:'omit'})
         .then(r => { status = r.status; return r.ok ? r.text() : ""; })
@@ -137,7 +152,7 @@ EM_JS(void, highlight, (const char *scope, const char *hash), {
 })
 EM_JS(void, go, (const char *path), {
     const next = '#' + UTF8ToString(path);
-    if (location.hash === next) window.dispatchEvent(new Event('hashchange'));
+    if (location.hash === next) window.dispatchEvent(new Event('popstate'));
     else location.hash = next;
 })
 EM_JS(void, top_page, (const char *title, const char *query), {

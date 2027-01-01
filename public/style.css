@@ -746,10 +746,7 @@ dialog p,
   color: var(--sub);
 }
 .share-preview {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
+  overflow: hidden;
   margin-bottom: 10px;
   background: var(--bg);
   border: 1px solid var(--line);
@@ -757,20 +754,26 @@ dialog p,
   overflow-wrap: anywhere;
 }
 .share-preview img {
-  width: 30%;
+  display: block;
+  width: 100%;
   aspect-ratio: 16 / 9;
   object-fit: cover;
-  border-radius: 8px;
 }
-.share-preview strong {
+.share-preview > div {
+  padding: 12px 14px;
+}
+.share-preview strong,
+.share-preview small {
   display: -webkit-box;
   overflow: hidden;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  font-size: 14px;
 }
 .share-preview small {
-  margin-top: 3px;
+  margin-top: 5px;
+  color: #bcc5cf;
+  -webkit-line-clamp: 4;
+  min-height: 3lh;
 }
 .share-preview ~ p {
   margin: 14px 12px 6px;

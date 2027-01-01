@@ -35,10 +35,10 @@ const assert = require("node:assert/strict");
     await page.locator("article").first().waitFor();
     await page.reload();
     await page.locator("article").first().waitFor();
-    const script = await page.locator("script[src^='ot-']").getAttribute("src");
-    assert.match(script, /^ot-[a-f0-9]{16}\.js$/);
+    const script = await page.locator("script[src^='/ot-']").getAttribute("src");
+    assert.match(script, /^[/]ot-[a-f0-9]{16}\.js$/);
     for (const ext of ["js", "wasm", "css"]) {
-      assert(assets.has("/" + script.replace(/js$/, ext)), "mismatched " + ext);
+      assert(assets.has(script.replace(/js$/, ext)), "mismatched " + ext);
     }
     console.log("Versioned startup assets, recovery and reload passed.");
   } finally {

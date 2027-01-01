@@ -20,7 +20,7 @@ all: opentube public/index.html
 run: all
 	./opentube $(ADDRESS)
 
-opentube: src/server.c src/instance.h src/subscriptions.h src/imports.h Makefile .deps/fio-stl.h .deps/cJSON.c .deps/cJSON.h $(CURL_HEADER)
+opentube: src/server.c src/instance.h src/subscriptions.h src/imports.h src/previews.h Makefile .deps/fio-stl.h .deps/cJSON.c .deps/cJSON.h $(CURL_HEADER)
 	$(CC) $(CFLAGS) -DNDEBUG $(CURL_CFLAGS) -I.deps $< .deps/cJSON.c -o $@ -pthread -lm $(CURL_LIBS)
 
 # Publish the loader and its exact Wasm module together. Switch HTML last so

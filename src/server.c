@@ -5,6 +5,7 @@
 #include "instance.h"
 #include "subscriptions.h"
 #include "imports.h"
+#include "previews.h"
 
 static fio_io_async_s workers = FIO_IO_ASYN_INIT;
 
@@ -55,6 +56,10 @@ static int read_origin(const char *name, char *origin, int optional) {
 
 static void on_http(fio_http_s *h) {
     fio_str_info_s path = fio_http_path(h);
+    if (path.len >= 6 && (!memcmp(path.buf, "/post/", 6) || !memcmp(path.buf, "/card/", 6))) {
+        serve_post(h, path);
+        return;
+    }
     if (exact(path, "/imports") || exact(path, "/auth/login") || exact(path, "/auth/logout")) {
         serve_import(h);
         return;
@@ -88,14 +93,15 @@ int main(int argc, char **argv) {
         app_origin[0] = 0;
     if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
         return 1;
-    if (*app_origin)
-        fio_io_async_attach(&workers, 4);
+    strcpy(preview_peer, origin);
+    strcpy(preview_iv, invidious);
+    fio_io_async_attach(&workers, 4);
     /* parse_instance restricts origins to characters safe in JSON strings. */
     snprintf(config, sizeof config, "{\"peertube\":\"%s\",\"invidious\":\"%s\"%s}", origin, invidious,
              *app_origin ? ",\"imports\":true" : "");
     const char *address = argc > 1 ? argv[1] : "127.0.0.1:8881";
     fio_http_mimetype_register("wasm", 4, FIO_STR_INFO1("application/wasm"));
-    if (!fio_http_listen(address, .on_http = on_http, .queue = *app_origin ? &workers : NULL,
+    if (!fio_http_listen(address, .on_http = on_http, .queue = &workers,
                         .public_folder = FIO_STR_INFO1("public")))
         return 1;
     fprintf(stderr, "OpenTube listening at http://%s\n", address);

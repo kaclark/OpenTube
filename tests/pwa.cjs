@@ -51,8 +51,12 @@ const site = process.env.OPENTUBE_URL || "http://127.0.0.1:8881";
     await page.locator(".save.selected").waitFor();
     assert.deepEqual(await titles(), [listings[0]]);
     await click(".permalink");
-    await page.waitForURL("**/#post/**");
+    await page.waitForURL("**/post/**");
     await page.locator("#title:has-text('Post')").waitFor();
+    assert.deepEqual(await titles(), [listings[0]]);
+    await page.reload();
+    await page.locator("#offline").waitFor();
+    await page.locator("article").waitFor();
     assert.deepEqual(await titles(), [listings[0]]);
     if (await page.locator(".source-info").count()) {
       await click("nav [href='#channels']");
